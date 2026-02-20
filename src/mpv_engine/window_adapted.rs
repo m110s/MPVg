@@ -2851,6 +2851,33 @@ pub fn run() -> gtk::glib::ExitCode {
                 });
                 interface_group.add(&draggable_row);
 
+                // UI Auto-hide delay
+                let auto_hide_row = adw::SpinRow::builder()
+                    .title("UI auto-hide delay")
+                    .subtitle("Seconds of inactivity before hiding controls and cursor (requires restart)")
+                    .adjustment(&gtk::Adjustment::new(
+                        config.borrow().ui_auto_hide_delay as f64,  // current value
+                        1.0,  // min
+                        9.0,  // max
+                        1.0,  // step increment
+                        1.0,  // page increment
+                        0.0,  // page size
+                    ))
+                    .digits(0)  // no decimals
+                    .build();
+
+                auto_hide_row.connect_changed({
+                    let config = config.clone();
+                    move |row| {
+                        let value = row.value() as u64;
+                        config.borrow_mut().ui_auto_hide_delay = value;
+                        if let Err(e) = config.borrow().save() {
+                            eprintln!("Failed to save config: {}", e);
+                        }
+                    }
+                });
+                interface_group.add(&auto_hide_row);
+
                 general_page.add(&interface_group);
                 prefs.add(&general_page);
 
@@ -4393,6 +4420,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let mouse_over_ui = mouse_over_ui.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
+            let config = config.clone();
 
             move || {
                 let now = std::time::Instant::now();
@@ -4400,6 +4428,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let elapsed = now.duration_since(last_activity).as_secs();
                 let is_visible = *controls_visible.borrow();
                 let mut is_over_ui = *mouse_over_ui.borrow();
+                let delay = config.borrow().ui_auto_hide_delay;
 
                 // Check if DLNA popover (or any nested popover) is visible
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
@@ -4415,15 +4444,15 @@ pub fn run() -> gtk::glib::ExitCode {
                     }
                 }
 
-                // If 3+ seconds passed AND mouse is NOT over UI, hide UI and cursor
-                if elapsed >= 3 && is_visible && !is_over_ui {
+                // If delay seconds passed AND mouse is NOT over UI, hide UI and cursor
+                if elapsed >= delay && is_visible && !is_over_ui {
                     header_bar.set_visible(false);
                     controls_toolbar.set_visible(false);
                     *controls_visible.borrow_mut() = false;
                     video_widget.set_cursor_from_name(Some("none"));
                 }
                 // If recent mouse activity, show UI and cursor
-                else if elapsed < 3 && !is_visible {
+                else if elapsed < delay && !is_visible {
                     println!("[SHOW] elapsed={}s, was_visible=false", elapsed);
                     header_bar.set_visible(true);
                     controls_toolbar.set_visible(true);
