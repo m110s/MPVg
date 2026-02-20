@@ -1,0 +1,55 @@
+# Cargo.toml
+[package]
+name = "mpvg"
+version = "0.1.0"
+edition = "2021"
+description = "Modern video player inspired by EcoTube, built with Rust + GTK4"
+license = "GPL-3.0-or-later"
+authors = ["Your Name <your.email@example.com>"]
+links = "GL"
+
+[dependencies]
+# GTK4 i libadwaita - ažurirane verzije
+gtk = { version = "0.10", package = "gtk4", features = ["v4_18"] }
+libadwaita = { version = "0.8", features = ["v1_6"] }
+glib = "0.20"
+gio = "0.20"
+
+# Video processing - stabilniji mpv wrapper
+libmpv-sys = "3.1.0"
+libc = "0.2"
+
+# Za OpenGL context
+gl = "0.14"
+libloading = "0.8"
+
+# DLNA support - UPnP client for DLNA server browsing
+rupnp = "3.0"
+tokio = { version = "1.0", features = ["rt-multi-thread", "macros"] }
+reqwest = "0.11"
+url = "2.4"
+futures-util = "0.3"
+roxmltree = "0.19"  # XML parser for DIDL-Lite
+
+# Async - minimal only
+async-channel = "2.0"  # Keep for other modules
+
+# Utilities
+anyhow = "1.0"
+log = "0.4"
+env_logger = "0.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+once_cell = "1.19"
+dirs = "5.0"  # For config directory path
+chrono = { version = "0.4", features = ["serde"] }
+
+[features]
+default = []
+
+[[bin]]
+name = "mpvg"
+path = "src/main.rs"
+
+[build-dependencies]
+pkg-config = "0.3"
