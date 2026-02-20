@@ -2854,7 +2854,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 // UI Auto-hide delay
                 let auto_hide_row = adw::SpinRow::builder()
                     .title("UI auto-hide delay")
-                    .subtitle("Seconds of inactivity before hiding controls and cursor (requires restart)")
+                    .subtitle("Seconds of inactivity before hiding controls and cursor")
                     .adjustment(&gtk::Adjustment::new(
                         config.borrow().ui_auto_hide_delay,  // current value
                         0.5,  // min
@@ -4410,8 +4410,8 @@ pub fn run() -> gtk::glib::ExitCode {
         let last_mouse_activity = Rc::new(RefCell::new(std::time::Instant::now()));
         let last_mouse_pos = Rc::new(RefCell::new((0.0f64, 0.0f64)));
 
-        // Periodic checker - runs every second to check if we should hide UI
-        glib::timeout_add_seconds_local(1, {
+        // Periodic checker - runs every 500ms to check if we should hide UI
+        glib::timeout_add_local(std::time::Duration::from_millis(500), {
             let header_bar = header_bar.clone();
             let controls_toolbar = controls_toolbar.clone();
             let controls_visible = controls_visible.clone();
