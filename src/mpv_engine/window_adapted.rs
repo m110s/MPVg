@@ -2856,20 +2856,20 @@ pub fn run() -> gtk::glib::ExitCode {
                     .title("UI auto-hide delay")
                     .subtitle("Seconds of inactivity before hiding controls and cursor (requires restart)")
                     .adjustment(&gtk::Adjustment::new(
-                        config.borrow().ui_auto_hide_delay as f64,  // current value
-                        1.0,  // min
+                        config.borrow().ui_auto_hide_delay,  // current value
+                        0.5,  // min
                         9.0,  // max
-                        1.0,  // step increment
+                        0.5,  // step increment
                         1.0,  // page increment
                         0.0,  // page size
                     ))
-                    .digits(0)  // no decimals
+                    .digits(1)  // one decimal place
                     .build();
 
                 auto_hide_row.connect_changed({
                     let config = config.clone();
                     move |row| {
-                        let value = row.value() as u64;
+                        let value = row.value();
                         config.borrow_mut().ui_auto_hide_delay = value;
                         if let Err(e) = config.borrow().save() {
                             eprintln!("Failed to save config: {}", e);
@@ -4425,7 +4425,7 @@ pub fn run() -> gtk::glib::ExitCode {
             move || {
                 let now = std::time::Instant::now();
                 let last_activity = *last_mouse_activity.borrow();
-                let elapsed = now.duration_since(last_activity).as_secs();
+                let elapsed = now.duration_since(last_activity).as_secs_f64();
                 let is_visible = *controls_visible.borrow();
                 let mut is_over_ui = *mouse_over_ui.borrow();
                 let delay = config.borrow().ui_auto_hide_delay;

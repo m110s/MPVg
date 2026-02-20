@@ -84,7 +84,7 @@ pub struct Config {
     #[serde(default)]
     pub video_area_draggable: bool,  // false = disabled, true = left-click drag to move window
     #[serde(default = "default_ui_auto_hide_delay")]
-    pub ui_auto_hide_delay: u64,  // Seconds of inactivity before hiding UI (1-9)
+    pub ui_auto_hide_delay: f64,  // Seconds of inactivity before hiding UI (0.5-9.0)
 
     // Recent files
     #[serde(default)]
@@ -100,7 +100,7 @@ fn default_sub_border_size() -> f64 { 3.0 }
 fn default_sub_shadow_offset() -> f64 { 0.5 }
 fn default_sub_margin_y() -> i32 { 7 }
 fn default_sub_codepage() -> String { "windows-1250".into() }
-fn default_ui_auto_hide_delay() -> u64 { 3 }
+fn default_ui_auto_hide_delay() -> f64 { 3.0 }
 
 impl Default for Config {
     fn default() -> Self {
