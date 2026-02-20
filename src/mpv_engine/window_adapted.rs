@@ -900,7 +900,7 @@ pub fn run() -> gtk::glib::ExitCode {
                                                                             };
                                                                             let label = gtk::Label::new(Some(&track_label));
                                                                             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                                                                            label.set_max_width_chars(30);
+                                                                            label.set_max_width_chars(15);
                                                                             label.set_xalign(0.0);
                                                                             let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                                                                             hbox.append(&track_btn);
@@ -955,7 +955,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
                                     let label = gtk::Label::new(Some(&track_label));
                                     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                                    label.set_max_width_chars(30);
+                                    label.set_max_width_chars(15);
                                     label.set_xalign(0.0);
                                     let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                                     hbox.append(&track_btn);
