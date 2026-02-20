@@ -3915,8 +3915,8 @@ pub fn run() -> gtk::glib::ExitCode {
         let audio_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
         audio_box.set_margin_top(6);
         audio_box.set_margin_bottom(6);
-        audio_box.set_margin_start(6);
-        audio_box.set_margin_end(6);
+        audio_box.set_margin_start(12);
+        audio_box.set_margin_end(12);
 
         // Placeholder - will be populated when video loads
         let audio_label = gtk::Label::new(Some("No audio tracks"));
@@ -4030,8 +4030,8 @@ pub fn run() -> gtk::glib::ExitCode {
         let subtitle_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
         subtitle_box.set_margin_top(6);
         subtitle_box.set_margin_bottom(6);
-        subtitle_box.set_margin_start(6);
-        subtitle_box.set_margin_end(6);
+        subtitle_box.set_margin_start(12);
+        subtitle_box.set_margin_end(12);
 
         // Disabled option
         let sub_none_btn = gtk::CheckButton::new();
@@ -4053,6 +4053,94 @@ pub fn run() -> gtk::glib::ExitCode {
                 }
             }
         });
+
+        // Separator
+        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        subtitle_box.append(&separator);
+
+        // Load Subtitle File button
+        let load_sub_btn = gtk::Button::new();
+        let load_sub_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let load_sub_icon = gtk::Image::from_icon_name("document-open-symbolic");
+        let load_sub_label = gtk::Label::new(Some("Load Subtitle File..."));
+        load_sub_box.append(&load_sub_icon);
+        load_sub_box.append(&load_sub_label);
+        load_sub_btn.set_child(Some(&load_sub_box));
+        load_sub_btn.add_css_class("flat");
+        subtitle_box.append(&load_sub_btn);
+
+        load_sub_btn.connect_clicked({
+            let player = player.clone();
+            let has_video = has_video.clone();
+            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+            let subtitle_popover = subtitle_popover.clone();
+            let window = window.clone();
+            move |_| {
+                if !*has_video.borrow() {
+                    println!("Cannot load subtitle: no video loaded");
+                    return;
+                }
+
+                let file_dialog = gtk::FileDialog::new();
+                file_dialog.set_title("Select Subtitle File");
+
+                // Subtitle file filter
+                let filter = gtk::FileFilter::new();
+                filter.set_name(Some("Subtitle Files"));
+                filter.add_pattern("*.srt");
+                filter.add_pattern("*.ass");
+                filter.add_pattern("*.ssa");
+                filter.add_pattern("*.vtt");
+                filter.add_pattern("*.sub");
+
+                let filters = gio::ListStore::new::<gtk::FileFilter>();
+                filters.append(&filter);
+                file_dialog.set_filters(Some(&filters));
+
+                file_dialog.open(Some(&window), gio::Cancellable::NONE, {
+                    let player = player.clone();
+                    let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+                    let subtitle_popover = subtitle_popover.clone();
+                    move |result| {
+                        if let Ok(file) = result {
+                            if let Some(path) = file.path() {
+                                let path_str = path.to_string_lossy().to_string();
+                                println!("Loading subtitle file: {}", path_str);
+
+                                match player.try_borrow_mut() {
+                                    Ok(mut p) => {
+                                        if let Err(e) = p.add_subtitle_file(&path_str) {
+                                            eprintln!("Failed to add subtitle: {:?}", e);
+                                            return;
+                                        }
+
+                                        // Refresh subtitle tracks after 500ms
+                                        glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
+                                            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+                                            let subtitle_popover = subtitle_popover.clone();
+                                            move || {
+                                                populate_subtitle_tracks();
+                                                // Keep popover open so user sees the new subtitle
+                                                if !subtitle_popover.is_visible() {
+                                                    subtitle_popover.popup();
+                                                }
+                                            }
+                                        });
+                                    }
+                                    Err(_) => {
+                                        eprintln!("Could not borrow player for subtitle add");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        // Another separator before tracks
+        let separator2 = gtk::Separator::new(gtk::Orientation::Horizontal);
+        subtitle_box.append(&separator2);
 
         // Placeholder - will be populated when video loads
         let subtitle_label = gtk::Label::new(Some("No subtitle tracks"));
@@ -4596,7 +4684,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         main_overlay.add_controller(motion_controller);
 
-        // Drag and drop support - load video files dropped onto the player
+        // Drag and drop support - load video/subtitle files dropped onto the player
         let drop_target = gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
         drop_target.connect_drop({
             let player = player.clone();
@@ -4614,6 +4702,44 @@ pub fn run() -> gtk::glib::ExitCode {
                     if let Some(path) = file.path() {
                         let path_str = path.to_string_lossy().to_string();
                         println!("Drag and drop: {}", path_str);
+
+                        // Check if it's a subtitle file
+                        let is_subtitle = path_str.to_lowercase().ends_with(".srt") ||
+                                         path_str.to_lowercase().ends_with(".ass") ||
+                                         path_str.to_lowercase().ends_with(".ssa") ||
+                                         path_str.to_lowercase().ends_with(".vtt") ||
+                                         path_str.to_lowercase().ends_with(".sub");
+
+                        if is_subtitle {
+                            // Load as subtitle if video is already playing
+                            if *has_video.borrow() {
+                                match player.try_borrow_mut() {
+                                    Ok(mut p) => {
+                                        if let Err(e) = p.add_subtitle_file(&path_str) {
+                                            eprintln!("Failed to add subtitle: {:?}", e);
+                                            return false;
+                                        }
+                                        println!("Subtitle loaded: {}", path_str);
+
+                                        // Refresh subtitle tracks after 500ms
+                                        glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
+                                            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+                                            move || {
+                                                populate_subtitle_tracks();
+                                            }
+                                        });
+                                        return true;
+                                    }
+                                    Err(_) => {
+                                        eprintln!("Could not borrow player for subtitle add");
+                                        return false;
+                                    }
+                                }
+                            } else {
+                                println!("Cannot add subtitle: no video loaded");
+                                return false;
+                            }
+                        }
 
                         // Force realize GLArea if not already realized
                         if !video_widget.is_realized() {

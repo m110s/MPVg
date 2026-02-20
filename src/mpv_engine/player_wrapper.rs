@@ -418,6 +418,36 @@ impl PlayerWrapper {
         }
     }
 
+    /// Add external subtitle file and select it
+    pub fn add_subtitle_file(&mut self, path: &str) -> Result<(), MpvEngineError> {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return Err(MpvEngineError("MPV not initialized".into()));
+            }
+
+            // Use sub-add command to load external subtitle
+            let cmd = CString::new("sub-add").unwrap();
+            let file_path = CString::new(path).unwrap();
+            let select = CString::new("select").unwrap();
+
+            let args = [
+                cmd.as_ptr(),
+                file_path.as_ptr(),
+                select.as_ptr(),
+                std::ptr::null(),
+            ];
+
+            let rc = mpv_command(handle, args.as_ptr() as *mut _);
+
+            if rc < 0 {
+                return Err(MpvEngineError(format!("add_subtitle_file failed: {}", rc)));
+            }
+
+            Ok(())
+        }
+    }
+
     pub fn set_property_string(&self, key: &str, value: &str) {
         self.mpv_wrapper.set_property_string(key, value);
     }
