@@ -722,23 +722,20 @@ pub fn run() -> gtk::glib::ExitCode {
         let populate_subtitle_tracks = Rc::new({
             let player = player.clone();
             let subtitle_box_ref = subtitle_box_ref.clone();
+            let window = window.clone();
 
             move || {
                 // Delay 200ms to allow MPV to fully load track info
                 glib::timeout_add_local_once(std::time::Duration::from_millis(200), {
                     let player = player.clone();
                     let subtitle_box_ref = subtitle_box_ref.clone();
+                    let window = window.clone();
 
                     move || {
                         if let (Ok(p), Some(sub_box)) = (player.try_borrow(), subtitle_box_ref.borrow().as_ref()) {
-                            // Clear existing children (except separators and load button which have CSS class "persistent")
-                            let mut child = sub_box.first_child();
-                            while let Some(current) = child {
-                                let next = current.next_sibling();
-                                if !current.has_css_class("persistent") {
-                                    sub_box.remove(&current);
-                                }
-                                child = next;
+                            // Clear all existing children
+                            while let Some(child) = sub_box.first_child() {
+                                sub_box.remove(&child);
                             }
 
                             // Add "Disabled" option first
@@ -762,9 +759,181 @@ pub fn run() -> gtk::glib::ExitCode {
                                         let _ = p.set_subtitle_track(0);
                                         println!("Subtitle disabled");
                                     }
-                                    // CheckButton group automatically updates UI - no need to close popover
                                 }
                             });
+
+                            // Separator before Load button
+                            let sep1 = gtk::Separator::new(gtk::Orientation::Horizontal);
+                            sub_box.append(&sep1);
+
+                            // Load Subtitle File button
+                            let load_sub_btn = gtk::Button::new();
+                            let load_sub_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                            let load_sub_icon = gtk::Image::from_icon_name("document-open-symbolic");
+                            let load_sub_label = gtk::Label::new(Some("Load"));
+                            load_sub_hbox.append(&load_sub_icon);
+                            load_sub_hbox.append(&load_sub_label);
+                            load_sub_btn.set_child(Some(&load_sub_hbox));
+                            load_sub_btn.add_css_class("flat");
+                            sub_box.append(&load_sub_btn);
+
+                            load_sub_btn.connect_clicked({
+                                let player = player.clone();
+                                let subtitle_box_ref = subtitle_box_ref.clone();
+                                let window = window.clone();
+                                move |_| {
+                                    let file_dialog = gtk::FileDialog::new();
+                                    file_dialog.set_title("Select Subtitle File");
+
+                                    let filter = gtk::FileFilter::new();
+                                    filter.set_name(Some("Subtitle Files"));
+                                    filter.add_pattern("*.srt");
+                                    filter.add_pattern("*.ass");
+                                    filter.add_pattern("*.ssa");
+                                    filter.add_pattern("*.vtt");
+                                    filter.add_pattern("*.sub");
+
+                                    let filters = gio::ListStore::new::<gtk::FileFilter>();
+                                    filters.append(&filter);
+                                    file_dialog.set_filters(Some(&filters));
+
+                                    file_dialog.open(Some(&window), gio::Cancellable::NONE, {
+                                        let player = player.clone();
+                                        let subtitle_box_ref = subtitle_box_ref.clone();
+                                        let window = window.clone();
+                                        move |result| {
+                                            if let Ok(file) = result {
+                                                if let Some(path) = file.path() {
+                                                    let path_str = path.to_string_lossy().to_string();
+                                                    println!("Loading subtitle file: {}", path_str);
+
+                                                    match player.try_borrow_mut() {
+                                                        Ok(mut p) => {
+                                                            if let Err(e) = p.add_subtitle_file(&path_str) {
+                                                                eprintln!("Failed to add subtitle: {:?}", e);
+                                                                return;
+                                                            }
+                                                            drop(p);
+
+                                                            // Refresh subtitle tracks after 500ms
+                                                            glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
+                                                                let player = player.clone();
+                                                                let subtitle_box_ref = subtitle_box_ref.clone();
+                                                                let window = window.clone();
+                                                                move || {
+                                                                    // Inline re-populate (same logic)
+                                                                    if let (Ok(p), Some(sub_box)) = (player.try_borrow(), subtitle_box_ref.borrow().as_ref()) {
+                                                                        while let Some(child) = sub_box.first_child() {
+                                                                            sub_box.remove(&child);
+                                                                        }
+                                                                        // Re-create Disabled option
+                                                                        let sub_none_btn = gtk::CheckButton::new();
+                                                                        let sub_none_label = gtk::Label::new(Some("Disabled"));
+                                                                        let sub_none_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                                                                        sub_none_box.append(&sub_none_btn);
+                                                                        sub_none_box.append(&sub_none_label);
+                                                                        sub_box.append(&sub_none_box);
+                                                                        let current_sub = p.get_subtitle_track();
+                                                                        sub_none_btn.set_active(current_sub == 0 || current_sub == -1);
+                                                                        let player_none = player.clone();
+                                                                        sub_none_btn.connect_toggled(move |btn| {
+                                                                            if btn.is_active() {
+                                                                                if let Ok(mut p) = player_none.try_borrow_mut() {
+                                                                                    let _ = p.set_subtitle_track(0);
+                                                                                }
+                                                                            }
+                                                                        });
+                                                                        // Separator + Load button
+                                                                        let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+                                                                        sub_box.append(&sep);
+                                                                        let btn = gtk::Button::new();
+                                                                        let bx = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                                                                        bx.append(&gtk::Image::from_icon_name("document-open-symbolic"));
+                                                                        bx.append(&gtk::Label::new(Some("Load")));
+                                                                        btn.set_child(Some(&bx));
+                                                                        btn.add_css_class("flat");
+                                                                        // Re-wire load button (simple: just print message since recursive is complex)
+                                                                        btn.connect_clicked({
+                                                                            let player = player.clone();
+                                                                            let window = window.clone();
+                                                                            move |_| {
+                                                                                let file_dialog = gtk::FileDialog::new();
+                                                                                file_dialog.set_title("Select Subtitle File");
+                                                                                let filter = gtk::FileFilter::new();
+                                                                                filter.set_name(Some("Subtitle Files"));
+                                                                                filter.add_pattern("*.srt");
+                                                                                filter.add_pattern("*.ass");
+                                                                                filter.add_pattern("*.ssa");
+                                                                                filter.add_pattern("*.vtt");
+                                                                                filter.add_pattern("*.sub");
+                                                                                let filters = gio::ListStore::new::<gtk::FileFilter>();
+                                                                                filters.append(&filter);
+                                                                                file_dialog.set_filters(Some(&filters));
+                                                                                file_dialog.open(Some(&window), gio::Cancellable::NONE, {
+                                                                                    let player = player.clone();
+                                                                                    move |result| {
+                                                                                        if let Ok(file) = result {
+                                                                                            if let Some(path) = file.path() {
+                                                                                                if let Ok(mut p) = player.try_borrow_mut() {
+                                                                                                    let _ = p.add_subtitle_file(&path.to_string_lossy());
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                });
+                                                                            }
+                                                                        });
+                                                                        sub_box.append(&btn);
+                                                                        // Separator + tracks
+                                                                        let sep2 = gtk::Separator::new(gtk::Orientation::Horizontal);
+                                                                        sub_box.append(&sep2);
+                                                                        for track in p.get_subtitle_tracks() {
+                                                                            let track_btn = gtk::CheckButton::new();
+                                                                            track_btn.set_group(Some(&sub_none_btn));
+                                                                            track_btn.set_active(track.selected);
+                                                                            let track_label = if let Some(title) = &track.title {
+                                                                                title.clone()
+                                                                            } else if let Some(lang) = &track.lang {
+                                                                                format!("Track {} ({})", track.id, lang)
+                                                                            } else {
+                                                                                format!("Track {}", track.id)
+                                                                            };
+                                                                            let label = gtk::Label::new(Some(&track_label));
+                                                                            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                                                                            label.set_max_width_chars(30);
+                                                                            label.set_xalign(0.0);
+                                                                            let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                                                                            hbox.append(&track_btn);
+                                                                            hbox.append(&label);
+                                                                            let player_clone = player.clone();
+                                                                            let track_id = track.id;
+                                                                            track_btn.connect_toggled(move |btn| {
+                                                                                if btn.is_active() {
+                                                                                    if let Ok(mut p) = player_clone.try_borrow_mut() {
+                                                                                        let _ = p.set_subtitle_track(track_id);
+                                                                                    }
+                                                                                }
+                                                                            });
+                                                                            sub_box.append(&hbox);
+                                                                        }
+                                                                    }
+                                                                }
+                                                            });
+                                                        }
+                                                        Err(_) => {
+                                                            eprintln!("Could not borrow player for subtitle add");
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+
+                            // Separator before tracks
+                            let sep2 = gtk::Separator::new(gtk::Orientation::Horizontal);
+                            sub_box.append(&sep2);
 
                             let track_count = subtitle_tracks.len();
                             if track_count == 0 {
@@ -787,7 +956,7 @@ pub fn run() -> gtk::glib::ExitCode {
                                     let label = gtk::Label::new(Some(&track_label));
                                     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
                                     label.set_max_width_chars(30);
-                                    label.set_xalign(0.0); // Left align
+                                    label.set_xalign(0.0);
                                     let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                                     hbox.append(&track_btn);
                                     hbox.append(&label);
@@ -800,7 +969,6 @@ pub fn run() -> gtk::glib::ExitCode {
                                                 let _ = p.set_subtitle_track(track_id);
                                                 println!("Subtitle track {} selected", track_id);
                                             }
-                                            // CheckButton group automatically updates UI - no need to close popover
                                         }
                                     });
 
@@ -4039,117 +4207,9 @@ pub fn run() -> gtk::glib::ExitCode {
         subtitle_box.set_margin_start(12);
         subtitle_box.set_margin_end(12);
 
-        // Disabled option
-        let sub_none_btn = gtk::CheckButton::new();
-        let sub_none_label = gtk::Label::new(Some("Disabled"));
-        let sub_none_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        sub_none_box.append(&sub_none_btn);
-        sub_none_box.append(&sub_none_label);
-        sub_none_btn.set_active(true);
-        subtitle_box.append(&sub_none_box);
-
-        sub_none_btn.connect_toggled({
-            let player = player.clone();
-            move |btn| {
-                if btn.is_active() {
-                    if let Ok(mut p) = player.try_borrow_mut() {
-                        let _ = p.set_subtitle_track(0); // 0 = no subtitles
-                    }
-                    // CheckButton group automatically updates UI - no need to close popover
-                }
-            }
-        });
-
-        // Separator (persistent - not removed during track population)
-        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-        separator.add_css_class("persistent");
-        subtitle_box.append(&separator);
-
-        // Load Subtitle File button (persistent - always visible)
-        let load_sub_btn = gtk::Button::new();
-        load_sub_btn.add_css_class("persistent");
-        let load_sub_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let load_sub_icon = gtk::Image::from_icon_name("document-open-symbolic");
-        let load_sub_label = gtk::Label::new(Some("Load"));
-        load_sub_box.append(&load_sub_icon);
-        load_sub_box.append(&load_sub_label);
-        load_sub_btn.set_child(Some(&load_sub_box));
-        load_sub_btn.add_css_class("flat");
-        subtitle_box.append(&load_sub_btn);
-
-        // Another separator after load button (persistent)
-        let separator_after_load = gtk::Separator::new(gtk::Orientation::Horizontal);
-        separator_after_load.add_css_class("persistent");
-        subtitle_box.append(&separator_after_load);
-
-        load_sub_btn.connect_clicked({
-            let player = player.clone();
-            let has_video = has_video.clone();
-            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
-            let subtitle_popover = subtitle_popover.clone();
-            let window = window.clone();
-            move |_| {
-                if !*has_video.borrow() {
-                    println!("Cannot load subtitle: no video loaded");
-                    return;
-                }
-
-                let file_dialog = gtk::FileDialog::new();
-                file_dialog.set_title("Select Subtitle File");
-
-                // Subtitle file filter
-                let filter = gtk::FileFilter::new();
-                filter.set_name(Some("Subtitle Files"));
-                filter.add_pattern("*.srt");
-                filter.add_pattern("*.ass");
-                filter.add_pattern("*.ssa");
-                filter.add_pattern("*.vtt");
-                filter.add_pattern("*.sub");
-
-                let filters = gio::ListStore::new::<gtk::FileFilter>();
-                filters.append(&filter);
-                file_dialog.set_filters(Some(&filters));
-
-                file_dialog.open(Some(&window), gio::Cancellable::NONE, {
-                    let player = player.clone();
-                    let populate_subtitle_tracks = populate_subtitle_tracks.clone();
-                    let subtitle_popover = subtitle_popover.clone();
-                    move |result| {
-                        if let Ok(file) = result {
-                            if let Some(path) = file.path() {
-                                let path_str = path.to_string_lossy().to_string();
-                                println!("Loading subtitle file: {}", path_str);
-
-                                match player.try_borrow_mut() {
-                                    Ok(mut p) => {
-                                        if let Err(e) = p.add_subtitle_file(&path_str) {
-                                            eprintln!("Failed to add subtitle: {:?}", e);
-                                            return;
-                                        }
-
-                                        // Refresh subtitle tracks after 500ms
-                                        glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
-                                            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
-                                            let subtitle_popover = subtitle_popover.clone();
-                                            move || {
-                                                populate_subtitle_tracks();
-                                                // Keep popover open so user sees the new subtitle
-                                                if !subtitle_popover.is_visible() {
-                                                    subtitle_popover.popup();
-                                                }
-                                            }
-                                        });
-                                    }
-                                    Err(_) => {
-                                        eprintln!("Could not borrow player for subtitle add");
-                                    }
-                                }
-                            }
-                        }
-                    }
-                });
-            }
-        });
+        // Placeholder - will be populated when video loads (same as audio)
+        let subtitle_label = gtk::Label::new(Some("No subtitle tracks"));
+        subtitle_box.append(&subtitle_label);
 
         // Store reference for later population
         *subtitle_box_ref.borrow_mut() = Some(subtitle_box.clone());
