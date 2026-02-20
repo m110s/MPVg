@@ -722,20 +722,23 @@ pub fn run() -> gtk::glib::ExitCode {
         let populate_subtitle_tracks = Rc::new({
             let player = player.clone();
             let subtitle_box_ref = subtitle_box_ref.clone();
-            let subtitle_popover_ref = subtitle_popover_ref.clone();
 
             move || {
                 // Delay 200ms to allow MPV to fully load track info
                 glib::timeout_add_local_once(std::time::Duration::from_millis(200), {
                     let player = player.clone();
                     let subtitle_box_ref = subtitle_box_ref.clone();
-                    let _subtitle_popover_ref = subtitle_popover_ref.clone();
 
                     move || {
                         if let (Ok(p), Some(sub_box)) = (player.try_borrow(), subtitle_box_ref.borrow().as_ref()) {
-                            // Clear existing children
-                            while let Some(child) = sub_box.first_child() {
-                                sub_box.remove(&child);
+                            // Clear existing children (except separators and load button which have CSS class "persistent")
+                            let mut child = sub_box.first_child();
+                            while let Some(current) = child {
+                                let next = current.next_sibling();
+                                if !current.has_css_class("persistent") {
+                                    sub_box.remove(&current);
+                                }
+                                child = next;
                             }
 
                             // Add "Disabled" option first
@@ -782,6 +785,9 @@ pub fn run() -> gtk::glib::ExitCode {
                                     };
 
                                     let label = gtk::Label::new(Some(&track_label));
+                                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                                    label.set_max_width_chars(30);
+                                    label.set_xalign(0.0); // Left align
                                     let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                                     hbox.append(&track_btn);
                                     hbox.append(&label);
@@ -4054,20 +4060,27 @@ pub fn run() -> gtk::glib::ExitCode {
             }
         });
 
-        // Separator
+        // Separator (persistent - not removed during track population)
         let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        separator.add_css_class("persistent");
         subtitle_box.append(&separator);
 
-        // Load Subtitle File button
+        // Load Subtitle File button (persistent - always visible)
         let load_sub_btn = gtk::Button::new();
+        load_sub_btn.add_css_class("persistent");
         let load_sub_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let load_sub_icon = gtk::Image::from_icon_name("document-open-symbolic");
-        let load_sub_label = gtk::Label::new(Some("Load Subtitle File..."));
+        let load_sub_label = gtk::Label::new(Some("Load"));
         load_sub_box.append(&load_sub_icon);
         load_sub_box.append(&load_sub_label);
         load_sub_btn.set_child(Some(&load_sub_box));
         load_sub_btn.add_css_class("flat");
         subtitle_box.append(&load_sub_btn);
+
+        // Another separator after load button (persistent)
+        let separator_after_load = gtk::Separator::new(gtk::Orientation::Horizontal);
+        separator_after_load.add_css_class("persistent");
+        subtitle_box.append(&separator_after_load);
 
         load_sub_btn.connect_clicked({
             let player = player.clone();
@@ -4137,14 +4150,6 @@ pub fn run() -> gtk::glib::ExitCode {
                 });
             }
         });
-
-        // Another separator before tracks
-        let separator2 = gtk::Separator::new(gtk::Orientation::Horizontal);
-        subtitle_box.append(&separator2);
-
-        // Placeholder - will be populated when video loads
-        let subtitle_label = gtk::Label::new(Some("No subtitle tracks"));
-        subtitle_box.append(&subtitle_label);
 
         // Store reference for later population
         *subtitle_box_ref.borrow_mut() = Some(subtitle_box.clone());
