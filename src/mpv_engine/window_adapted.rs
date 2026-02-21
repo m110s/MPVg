@@ -443,6 +443,10 @@ pub fn run() -> gtk::glib::ExitCode {
         // Store video metadata for track population
         let current_metadata: Rc<RefCell<Option<VideoMetadata>>> = Rc::new(RefCell::new(None));
 
+        // Timer SourceIds for cancelling pending populate timers on new file load
+        let subtitle_populate_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let audio_populate_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+
         // Function to resize window based on video resolution
         // Window will never exceed a percentage of monitor size (default 70%, configurable in preferences)
         let resize_window_to_video = Rc::new({
@@ -1103,6 +1107,44 @@ pub fn run() -> gtk::glib::ExitCode {
             }
         });
 
+        // Helper: schedule subtitle populate with cancellation of pending timer
+        let schedule_subtitle_populate = Rc::new({
+            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+            let subtitle_populate_timer = subtitle_populate_timer.clone();
+            move |delay_ms: u64| {
+                // Cancel any pending subtitle populate timer
+                if let Some(old_id) = subtitle_populate_timer.borrow_mut().take() {
+                    old_id.remove();
+                }
+                let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+                let timer_for_closure = subtitle_populate_timer.clone();
+                let id = glib::timeout_add_local_once(std::time::Duration::from_millis(delay_ms), move || {
+                    *timer_for_closure.borrow_mut() = None;
+                    populate_subtitle_tracks();
+                });
+                *subtitle_populate_timer.borrow_mut() = Some(id);
+            }
+        });
+
+        // Helper: schedule audio populate with cancellation of pending timer
+        let schedule_audio_populate = Rc::new({
+            let populate_audio_tracks = populate_audio_tracks.clone();
+            let audio_populate_timer = audio_populate_timer.clone();
+            move |delay_ms: u64| {
+                // Cancel any pending audio populate timer
+                if let Some(old_id) = audio_populate_timer.borrow_mut().take() {
+                    old_id.remove();
+                }
+                let populate_audio_tracks = populate_audio_tracks.clone();
+                let timer_for_closure = audio_populate_timer.clone();
+                let id = glib::timeout_add_local_once(std::time::Duration::from_millis(delay_ms), move || {
+                    *timer_for_closure.borrow_mut() = None;
+                    populate_audio_tracks();
+                });
+                *audio_populate_timer.borrow_mut() = Some(id);
+            }
+        });
+
         // Kreiraj widget-e
         let video_widget = gtk::GLArea::new();
         video_widget.set_vexpand(true);
@@ -1311,7 +1353,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let video_stack = video_stack.clone();
             let video_metadata = video_metadata.clone();
             let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
             let current_metadata = current_metadata.clone();
             let update_title = update_title.clone();
             let config = config.clone();
@@ -1391,7 +1433,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     // (idle_add fires too soon — causes SIGSEGV in Mesa VAAPI on some drivers)
                     glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
                         let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-                        let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+                        let schedule_subtitle_populate = schedule_subtitle_populate.clone();
                         let current_metadata = current_metadata.clone();
                         let video_metadata = video_metadata.clone();
                         let update_title = update_title.clone();
@@ -1431,12 +1473,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
                                 // After MPV loads, also populate from MPV to include external subtitles
                                 // Small delay to let MPV scan for external subtitle files
-                                glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
-                                    let populate_subtitle_tracks = populate_subtitle_tracks.clone();
-                                    move || {
-                                        populate_subtitle_tracks();
-                                    }
-                                });
+                                schedule_subtitle_populate(500);
 
                             }
                         }
@@ -1539,7 +1576,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let pending_video_show = pending_video_show.clone();
             let config = config.clone();
             let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
             let current_metadata = current_metadata.clone();
             let resize_window_to_video = resize_window_to_video.clone();
             let update_title = update_title.clone();
@@ -1585,7 +1622,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     let has_video = has_video.clone();
                     let config = config.clone();
                     let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-                    let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+                    let schedule_subtitle_populate = schedule_subtitle_populate.clone();
                     let current_metadata = current_metadata.clone();
                     let resize_window_to_video = resize_window_to_video.clone();
                     let update_title = update_title.clone();
@@ -1639,12 +1676,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
                                             // After MPV loads, also populate from MPV to include external subtitles
                                             // Small delay to let MPV scan for external subtitle files
-                                            glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
-                                                let populate_subtitle_tracks = populate_subtitle_tracks.clone();
-                                                move || {
-                                                    populate_subtitle_tracks();
-                                                }
-                                            });
+                                            schedule_subtitle_populate(500);
 
                                         }
                                         Err(_) => {
@@ -1997,8 +2029,8 @@ pub fn run() -> gtk::glib::ExitCode {
             let pending_video_show = pending_video_show.clone();
             let resize_window_to_video = resize_window_to_video.clone();
             let update_title = update_title.clone();
-            let populate_audio_tracks = populate_audio_tracks.clone();
-            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+            let schedule_audio_populate = schedule_audio_populate.clone();
+            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
             let nav_stack = nav_stack.clone();
             let update_breadcrumb = update_breadcrumb.clone();
             let browse_and_populate = browse_and_populate.clone();
@@ -2047,14 +2079,8 @@ pub fn run() -> gtk::glib::ExitCode {
                             resize_window_to_video();
                             update_title();
 
-                            glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
-                                let populate_audio_tracks = populate_audio_tracks.clone();
-                                let populate_subtitle_tracks = populate_subtitle_tracks.clone();
-                                move || {
-                                    populate_audio_tracks();
-                                    populate_subtitle_tracks();
-                                }
-                            });
+                            schedule_audio_populate(500);
+                            schedule_subtitle_populate(500);
                         }
                         Err(_) => {
                             eprintln!("Could not borrow player to load DLNA stream");
@@ -2785,7 +2811,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let config = config.clone();
             let current_metadata = current_metadata.clone();
             let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
             let resize_window_to_video = resize_window_to_video.clone();
             let update_title = update_title.clone();
             let recent_popover = recent_popover.clone();
@@ -2857,12 +2883,7 @@ pub fn run() -> gtk::glib::ExitCode {
                             });
 
                             // Populate subtitle tracks (500ms delay for external files)
-                            glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
-                                let populate_subtitle_tracks = populate_subtitle_tracks.clone();
-                                move || {
-                                    populate_subtitle_tracks();
-                                }
-                            });
+                            schedule_subtitle_populate(500);
 
                             // Close popover
                             recent_popover.popdown();
@@ -4809,7 +4830,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let resize_window_to_video = resize_window_to_video.clone();
             let update_title = update_title.clone();
             let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
             move |_, value, _, _| {
                 if let Ok(file) = value.get::<gio::File>() {
                     if let Some(path) = file.path() {
@@ -4835,12 +4856,7 @@ pub fn run() -> gtk::glib::ExitCode {
                                         println!("Subtitle loaded: {}", path_str);
 
                                         // Refresh subtitle tracks after 500ms
-                                        glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
-                                            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
-                                            move || {
-                                                populate_subtitle_tracks();
-                                            }
-                                        });
+                                        schedule_subtitle_populate(500);
                                         return true;
                                     }
                                     Err(_) => {
@@ -4890,12 +4906,7 @@ pub fn run() -> gtk::glib::ExitCode {
                                 update_title();
                                 populate_tracks_from_metadata();
 
-                                glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
-                                    let populate_subtitle_tracks = populate_subtitle_tracks.clone();
-                                    move || {
-                                        populate_subtitle_tracks();
-                                    }
-                                });
+                                schedule_subtitle_populate(500);
 
                             }
                             Err(_) => {
@@ -5264,7 +5275,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let resize_window_to_video = resize_window_to_video.clone();
             let update_title = update_title.clone();
             let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
             let window = window.clone();
             move |_, param| {
                 if let Some(path_str) = param.and_then(|v| v.get::<String>()) {
@@ -5319,12 +5330,7 @@ pub fn run() -> gtk::glib::ExitCode {
                             update_title();
                             populate_tracks_from_metadata();
 
-                            glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
-                                let populate_subtitle_tracks = populate_subtitle_tracks.clone();
-                                move || {
-                                    populate_subtitle_tracks();
-                                }
-                            });
+                            schedule_subtitle_populate(500);
 
                             window.present();
                         }
