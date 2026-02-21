@@ -4057,8 +4057,9 @@ pub fn run() -> gtk::glib::ExitCode {
                 let progress = (clamped_x - trough_start as f64) / trough_length as f64;
                 let time = progress * duration;
 
-                // Position popover at mouse X
-                let rect = gtk::gdk::Rectangle::new(clamped_x as i32, 0, 1, 1);
+                // Position popover above trough — use range_rect.y() for consistent position
+                // regardless of chapter marks, minus gap so cursor can't reach popover
+                let rect = gtk::gdk::Rectangle::new(clamped_x as i32, range_rect.y() - 22, 1, 1);
                 seek_popover.set_pointing_to(Some(&rect));
 
                 // Format time label (with chapter title if applicable)
