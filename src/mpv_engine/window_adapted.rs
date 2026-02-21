@@ -27,6 +27,40 @@ fn format_time(seconds: f64, show_hours: bool) -> String {
     }
 }
 
+/// Wrap content_box in ScrolledWindow if it has many children, or set directly on popover
+fn wrap_popover_content(popover: &gtk::Popover, content_box: &gtk::Box, max_height: i32) {
+    let mut count = 0;
+    let mut child = content_box.first_child();
+    while let Some(c) = child {
+        count += 1;
+        child = c.next_sibling();
+    }
+    // Detach content_box from its current parent (either popover directly or a ScrolledWindow)
+    // First check if content_box is inside a ScrolledWindow
+    if let Some(parent) = content_box.parent() {
+        if let Ok(scroll) = parent.clone().downcast::<gtk::ScrolledWindow>() {
+            // content_box is inside ScrolledWindow — remove it from scroll first
+            scroll.set_child(None::<&gtk::Widget>);
+            // Now remove the scroll from popover
+            popover.set_child(None::<&gtk::Widget>);
+        } else {
+            // content_box is direct child of popover
+            popover.set_child(None::<&gtk::Widget>);
+        }
+    }
+    if count > 10 {
+        let scroll = gtk::ScrolledWindow::new();
+        scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroll.set_propagate_natural_width(true);
+        scroll.set_propagate_natural_height(true);
+        scroll.set_max_content_height(max_height);
+        scroll.set_child(Some(content_box));
+        popover.set_child(Some(&scroll));
+    } else {
+        popover.set_child(Some(content_box));
+    }
+}
+
 /// Helper function to find parent ListBox by walking up widget tree
 fn find_parent_listbox(widget: &gtk::Widget) -> Option<gtk::ListBox> {
     let mut current = Some(widget.clone());
@@ -585,9 +619,9 @@ pub fn run() -> gtk::glib::ExitCode {
         let populate_tracks_from_metadata = Rc::new({
             let player = player.clone();
             let subtitle_box_ref = subtitle_box_ref.clone();
-            let _subtitle_popover_ref = subtitle_popover_ref.clone();
+            let subtitle_popover_ref = subtitle_popover_ref.clone();
             let audio_box_ref = audio_box_ref.clone();
-            let _audio_popover_ref = audio_popover_ref.clone();
+            let audio_popover_ref = audio_popover_ref.clone();
             let current_metadata = current_metadata.clone();
 
             move || {
@@ -658,6 +692,9 @@ pub fn run() -> gtk::glib::ExitCode {
                         }
                         println!("Loaded {} subtitle tracks from metadata", metadata.subtitle_tracks.len());
                     }
+                    if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
+                        wrap_popover_content(sub_pop, sub_box, 450);
+                    }
                 }
 
                 // Populate audio tracks from metadata
@@ -714,6 +751,9 @@ pub fn run() -> gtk::glib::ExitCode {
                         }
                         println!("Loaded {} audio tracks from metadata", metadata.audio_tracks.len());
                     }
+                    if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
+                        wrap_popover_content(aud_pop, audio_box, 450);
+                    }
                 }
             }
         });
@@ -722,6 +762,7 @@ pub fn run() -> gtk::glib::ExitCode {
         let populate_subtitle_tracks = Rc::new({
             let player = player.clone();
             let subtitle_box_ref = subtitle_box_ref.clone();
+            let subtitle_popover_ref = subtitle_popover_ref.clone();
             let window = window.clone();
 
             move || {
@@ -729,6 +770,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 glib::timeout_add_local_once(std::time::Duration::from_millis(200), {
                     let player = player.clone();
                     let subtitle_box_ref = subtitle_box_ref.clone();
+                    let subtitle_popover_ref = subtitle_popover_ref.clone();
                     let window = window.clone();
 
                     move || {
@@ -977,6 +1019,9 @@ pub fn run() -> gtk::glib::ExitCode {
 
                                 println!("Loaded {} subtitle tracks", track_count);
                             }
+                            if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
+                                wrap_popover_content(sub_pop, sub_box, 450);
+                            }
                         }
                     }
                 });
@@ -994,7 +1039,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 glib::timeout_add_local_once(std::time::Duration::from_millis(200), {
                     let player = player.clone();
                     let audio_box_ref = audio_box_ref.clone();
-                    let _audio_popover_ref = audio_popover_ref.clone();
+                    let audio_popover_ref = audio_popover_ref.clone();
 
                     move || {
                         if let (Ok(p), Some(audio_box)) = (player.try_borrow(), audio_box_ref.borrow().as_ref()) {
@@ -1048,6 +1093,9 @@ pub fn run() -> gtk::glib::ExitCode {
                                 }
 
                                 println!("Populated {} audio tracks from MPV", track_count);
+                            }
+                            if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
+                                wrap_popover_content(aud_pop, audio_box, 450);
                             }
                         }
                     }
