@@ -87,6 +87,10 @@ pub struct Config {
     pub ui_auto_hide_delay: f64,  // Seconds of inactivity before hiding UI (0.5-9.0)
     #[serde(default = "default_repeat_mode")]
     pub repeat_mode: String,  // "stop", "repeat", "continuous"
+    #[serde(default = "default_true")]
+    pub auto_resize_window: bool,  // Resize window when loading new video
+    #[serde(default = "default_window_scale")]
+    pub window_scale: i32,  // Window size as % of monitor resolution (40-100)
 
     // Recent files
     #[serde(default)]
@@ -104,6 +108,7 @@ fn default_sub_margin_y() -> i32 { 7 }
 fn default_sub_codepage() -> String { "windows-1250".into() }
 fn default_ui_auto_hide_delay() -> f64 { 3.0 }
 fn default_repeat_mode() -> String { "stop".into() }
+fn default_window_scale() -> i32 { 80 }
 
 impl Default for Config {
     fn default() -> Self {
@@ -122,6 +127,8 @@ impl Default for Config {
             video_area_draggable: false,
             ui_auto_hide_delay: default_ui_auto_hide_delay(),
             repeat_mode: default_repeat_mode(),
+            auto_resize_window: true,
+            window_scale: default_window_scale(),
             recent_files: Vec::new(),
         }
     }

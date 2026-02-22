@@ -422,7 +422,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 if let Some(monitor) = monitor {
                     let geometry = monitor.geometry();
-                    let window_scale = 0.70; // Default 70% of monitor size
+                    let window_scale = config.borrow().window_scale as f64 / 100.0;
 
                     let max_width = (geometry.width() as f64 * window_scale) as i32;
                     let max_height = (geometry.height() as f64 * window_scale) as i32;
@@ -497,7 +497,13 @@ pub fn run() -> gtk::glib::ExitCode {
             let player = player.clone();
             let window = window.clone();
             let current_metadata = current_metadata.clone();
+            let config = config.clone();
             move || {
+                // Skip resize if auto-resize is disabled
+                if !config.borrow().auto_resize_window {
+                    return;
+                }
+                let window_scale = config.borrow().window_scale as f64 / 100.0;
                 // Try ffprobe metadata first (instant, available for local files)
                 if let Some(ref metadata) = *current_metadata.borrow() {
                     if metadata.width > 0 && metadata.height > 0 {
@@ -509,7 +515,6 @@ pub fn run() -> gtk::glib::ExitCode {
                         if let Some(surface) = window.surface() {
                             if let Some(monitor) = display.monitor_at_surface(&surface) {
                                 let geometry = monitor.geometry();
-                                let window_scale = 0.70;
                                 let max_width = (geometry.width() as f64 * window_scale) as i32;
                                 let max_height = (geometry.height() as f64 * window_scale) as i32;
                                 let mut target_width = video_width as i32;
@@ -554,8 +559,7 @@ pub fn run() -> gtk::glib::ExitCode {
                                 if let Some(surface) = window.surface() {
                                     if let Some(monitor) = display.monitor_at_surface(&surface) {
                                         let geometry = monitor.geometry();
-                                        let window_scale = 0.70;
-                                        let max_width = (geometry.width() as f64 * window_scale) as i32;
+                                                let max_width = (geometry.width() as f64 * window_scale) as i32;
                                         let max_height = (geometry.height() as f64 * window_scale) as i32;
                                         let mut target_width = w as i32;
                                         let mut target_height = h as i32;
@@ -591,8 +595,7 @@ pub fn run() -> gtk::glib::ExitCode {
                             if let Some(surface) = window.surface() {
                                 if let Some(monitor) = display.monitor_at_surface(&surface) {
                                     let geometry = monitor.geometry();
-                                    let window_scale = 0.70;
-                                    let max_width = (geometry.width() as f64 * window_scale) as i32;
+                                        let max_width = (geometry.width() as f64 * window_scale) as i32;
                                     let max_height = (geometry.height() as f64 * window_scale) as i32;
                                     let mut target_width = w as i32;
                                     let mut target_height = h as i32;
@@ -2078,6 +2081,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let nav_stack = nav_stack.clone();
             let update_breadcrumb = update_breadcrumb.clone();
             let browse_and_populate = browse_and_populate.clone();
+            let current_metadata = current_metadata.clone();
             move |_, row| {
                 // Get item data from row (use data() to keep it, or steal + restore)
                 let item_id: Option<String> = unsafe { row.steal_data("dlna_item_id") };
@@ -2119,6 +2123,9 @@ pub fn run() -> gtk::glib::ExitCode {
 
                             // Show video widget when first frame is ready
                             pending_video_show.set(true);
+
+                            // Clear ffprobe metadata so resize uses MPV polling for DLNA streams
+                            *current_metadata.borrow_mut() = None;
 
                             resize_window_to_video();
                             update_title();
@@ -3199,6 +3206,58 @@ pub fn run() -> gtk::glib::ExitCode {
                 interface_group.add(&auto_hide_row);
 
                 general_page.add(&interface_group);
+
+                // Window group
+                let window_group = adw::PreferencesGroup::new();
+                window_group.set_title("Window");
+                window_group.set_description(Some("Window sizing behavior"));
+
+                // Auto-resize window on file change
+                let auto_resize_row = adw::SwitchRow::new();
+                auto_resize_row.set_title("Auto-resize window");
+                auto_resize_row.set_subtitle("Resize window to video dimensions when loading files");
+                auto_resize_row.set_active(config.borrow().auto_resize_window);
+
+                auto_resize_row.connect_active_notify({
+                    let config = config.clone();
+                    move |row| {
+                        let active = row.is_active();
+                        config.borrow_mut().auto_resize_window = active;
+                        if let Err(e) = config.borrow().save() {
+                            eprintln!("Failed to save config: {}", e);
+                        }
+                    }
+                });
+                window_group.add(&auto_resize_row);
+
+                // Window scale percentage
+                let window_scale_row = adw::SpinRow::builder()
+                    .title("Window scale")
+                    .subtitle("Maximum window size as percentage of screen resolution")
+                    .adjustment(&gtk::Adjustment::new(
+                        config.borrow().window_scale as f64,  // current value
+                        40.0,   // min
+                        100.0,  // max
+                        1.0,    // step increment
+                        10.0,   // page increment
+                        0.0,    // page size
+                    ))
+                    .digits(0)  // whole numbers only
+                    .build();
+
+                window_scale_row.connect_value_notify({
+                    let config = config.clone();
+                    move |row| {
+                        let value = row.value() as i32;
+                        config.borrow_mut().window_scale = value;
+                        if let Err(e) = config.borrow().save() {
+                            eprintln!("Failed to save config: {}", e);
+                        }
+                    }
+                });
+                window_group.add(&window_scale_row);
+
+                general_page.add(&window_group);
                 prefs.add(&general_page);
 
                 // Video page
