@@ -158,6 +158,13 @@ impl MpvWrapper {
                 set_opt("resume-playback", "no");
             }
 
+            // Repeat mode
+            if config.repeat_mode == "repeat" {
+                set_opt("loop-file", "inf");
+            } else {
+                set_opt("loop-file", "no");
+            }
+
             // Subtitle settings (from config)
             set_opt("sub-font-size", &config.sub_font_size.to_string());
             set_opt("sub-font", &config.sub_font);
@@ -381,6 +388,14 @@ impl MpvWrapper {
         self.set_property_string("resume-playback", if value { "yes" } else { "no" });
     }
 
+    pub fn set_repeat_mode(&mut self, mode: &str) {
+        if mode == "repeat" {
+            self.set_property_string("loop-file", "inf");
+        } else {
+            self.set_property_string("loop-file", "no");
+        }
+    }
+
     /// Delete watch-later config for currently playing file (e.g. on Stop)
     pub fn delete_watch_later_config(&self) {
         unsafe {
@@ -441,10 +456,12 @@ impl MpvWrapper {
     /// Drain all pending MPV events from the queue.
     /// Port of Ecotube's process_mpv_events() — called via wakeup or timer.
     /// Without this, MPV event queue fills up and MPV stops responding properly.
-    pub fn drain_events(&self) {
+    /// Returns true if an END_FILE event with reason=EOF was detected.
+    pub fn drain_events(&self) -> bool {
+        let mut eof_reached = false;
         unsafe {
             if self.mpv_ctx.is_null() {
-                return;
+                return false;
             }
             loop {
                 let event = mpv_wait_event(self.mpv_ctx, 0.0);
@@ -457,8 +474,15 @@ impl MpvWrapper {
                 if (*event).event_id == mpv_event_id_MPV_EVENT_SHUTDOWN {
                     break;
                 }
+                if (*event).event_id == mpv_event_id_MPV_EVENT_END_FILE {
+                    let data = (*event).data as *const mpv_event_end_file;
+                    if !data.is_null() && (*data).reason == mpv_end_file_reason_MPV_END_FILE_REASON_EOF as i32 {
+                        eof_reached = true;
+                    }
+                }
             }
         }
+        eof_reached
     }
 }
 

@@ -190,8 +190,8 @@ impl PlayerWrapper {
     }
 
     #[allow(dead_code)]
-    pub fn drain_events(&self) {
-        self.mpv_wrapper.drain_events();
+    pub fn drain_events(&self) -> bool {
+        self.mpv_wrapper.drain_events()
     }
 
     #[allow(dead_code)]
@@ -332,8 +332,25 @@ impl PlayerWrapper {
         }
     }
 
-    pub fn process_events(&mut self) {
-        self.mpv_wrapper.drain_events();
+    pub fn is_eof_reached(&self) -> bool {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return false;
+            }
+            let mut eof: i32 = 0;
+            let rc = mpv_get_property(
+                handle,
+                CString::new("eof-reached").unwrap().as_ptr(),
+                mpv_format_MPV_FORMAT_FLAG,
+                &mut eof as *mut _ as *mut c_void,
+            );
+            rc == 0 && eof != 0
+        }
+    }
+
+    pub fn process_events(&mut self) -> bool {
+        self.mpv_wrapper.drain_events()
     }
 
     pub fn get_audio_track(&self) -> i64 {
@@ -468,6 +485,10 @@ impl PlayerWrapper {
 
     pub fn set_save_position_on_quit(&mut self, value: bool) {
         self.mpv_wrapper.set_save_position_on_quit(value);
+    }
+
+    pub fn set_repeat_mode(&mut self, mode: &str) {
+        self.mpv_wrapper.set_repeat_mode(mode);
     }
 
     pub fn delete_watch_later_config(&self) {

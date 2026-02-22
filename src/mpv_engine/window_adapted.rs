@@ -27,6 +27,50 @@ fn format_time(seconds: f64, show_hours: bool) -> String {
     }
 }
 
+const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "mkv", "avi", "webm", "mov", "flv", "wmv", "m4v", "ts", "mpg", "mpeg", "3gp", "ogv",
+];
+
+/// Find the next video file in the same folder, sorted alphabetically (case-insensitive).
+/// Returns None if current file is the last or only video in the folder.
+fn find_next_video_in_folder(current: &std::path::Path) -> Option<String> {
+    let parent = current.parent()?;
+    let current_name = current.file_name()?.to_str()?;
+
+    let mut videos: Vec<String> = std::fs::read_dir(parent)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let path = e.path();
+            if !path.is_file() {
+                return None;
+            }
+            let ext = path.extension()?.to_str()?.to_lowercase();
+            if VIDEO_EXTENSIONS.contains(&ext.as_str()) {
+                Some(path.to_string_lossy().to_string())
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    videos.sort_by(|a, b| {
+        let a_name = std::path::Path::new(a).file_name().unwrap_or_default().to_str().unwrap_or("");
+        let b_name = std::path::Path::new(b).file_name().unwrap_or_default().to_str().unwrap_or("");
+        a_name.to_lowercase().cmp(&b_name.to_lowercase())
+    });
+
+    let current_idx = videos.iter().position(|v| {
+        std::path::Path::new(v).file_name().and_then(|n| n.to_str()) == Some(current_name)
+    })?;
+
+    if current_idx + 1 < videos.len() {
+        Some(videos[current_idx + 1].clone())
+    } else {
+        None
+    }
+}
+
 /// Wrap content_box in ScrolledWindow if it has many children, or set directly on popover
 fn wrap_popover_content(popover: &gtk::Popover, content_box: &gtk::Box, max_height: i32) {
     let mut count = 0;
@@ -3068,6 +3112,39 @@ pub fn run() -> gtk::glib::ExitCode {
                 });
                 general_group.add(&save_pos_row);
 
+                // Repeat mode
+                let repeat_row = adw::ComboRow::new();
+                repeat_row.set_title("When video ends");
+                repeat_row.set_subtitle("Action to take when playback finishes");
+                let repeat_options = gtk::StringList::new(&["Stop", "Repeat", "Play next in folder"]);
+                repeat_row.set_model(Some(&repeat_options));
+                let current_mode = config.borrow().repeat_mode.clone();
+                repeat_row.set_selected(match current_mode.as_str() {
+                    "repeat" => 1,
+                    "continuous" => 2,
+                    _ => 0,
+                });
+
+                repeat_row.connect_selected_notify({
+                    let config = config.clone();
+                    let player = player.clone();
+                    move |row| {
+                        let mode = match row.selected() {
+                            1 => "repeat",
+                            2 => "continuous",
+                            _ => "stop",
+                        };
+                        config.borrow_mut().repeat_mode = mode.to_string();
+                        if let Err(e) = config.borrow().save() {
+                            eprintln!("Failed to save config: {}", e);
+                        }
+                        if let Ok(mut p) = player.try_borrow_mut() {
+                            p.set_repeat_mode(mode);
+                        }
+                    }
+                });
+                general_group.add(&repeat_row);
+
                 general_page.add(&general_group);
 
                 // Interface group
@@ -5143,6 +5220,8 @@ pub fn run() -> gtk::glib::ExitCode {
             let app = app.clone();
             let window = window.clone();
             let time_remaining_mode = time_remaining_mode.clone();
+            let config = config.clone();
+            let eof_handled = Rc::new(Cell::new(false));
             move || {
                 // When no video loaded, reset state and uninhibit screen saver
                 if !*has_video.borrow() {
@@ -5247,6 +5326,53 @@ pub fn run() -> gtk::glib::ExitCode {
 
                         // set_value does NOT trigger change-value, safe to call always
                         seek_bar.set_value(current_time);
+                    }
+
+                    // Handle EOF: reset finished video and optionally load next
+                    if p.is_eof_reached() {
+                        if !eof_handled.get() {
+                            eof_handled.set(true);
+                            let mode = config.borrow().repeat_mode.clone();
+                            if mode == "stop" {
+                                // Delete watch-later so finished video starts from beginning next time
+                                p.delete_watch_later_config();
+                                drop(p);
+                                if let Ok(mut p) = player.try_borrow_mut() {
+                                    let _ = p.seek_absolute(0.0);
+                                }
+                            } else if mode == "continuous" {
+                                // Get next file and delete watch-later before dropping immutable borrow
+                                p.delete_watch_later_config();
+                                let next_file = p.get_path().and_then(|current_path| {
+                                    let path = std::path::Path::new(&current_path);
+                                    find_next_video_in_folder(path)
+                                });
+                                drop(p);
+                                // Disable save-position so loadfile won't re-save end-position
+                                // for the finished video (prevents resume-loop)
+                                let save_pos = config.borrow().save_position_on_quit;
+                                if let Ok(mut p) = player.try_borrow_mut() {
+                                    p.set_save_position_on_quit(false);
+                                }
+                                if let Some(next) = next_file {
+                                    println!("Continuous play: loading next file: {}", next);
+                                    if let Some(app) = window.application() {
+                                        app.activate_action("load-file", Some(&next.to_variant()));
+                                    }
+                                } else {
+                                    // Last/only video in folder — reset to beginning
+                                    if let Ok(mut p) = player.try_borrow_mut() {
+                                        let _ = p.seek_absolute(0.0);
+                                    }
+                                }
+                                // Re-enable save-position after loadfile
+                                if let Ok(mut p) = player.try_borrow_mut() {
+                                    p.set_save_position_on_quit(save_pos);
+                                }
+                            }
+                        }
+                    } else {
+                        eof_handled.set(false);
                     }
                 }
                 glib::ControlFlow::Continue
