@@ -3435,8 +3435,6 @@ pub fn run() -> gtk::glib::ExitCode {
                 });
                 font_group.add(&font_size_row);
 
-                subtitle_page.add(&font_group);
-
                 // Style group
                 let style_group = adw::PreferencesGroup::new();
                 style_group.set_title("Style");
@@ -3505,8 +3503,6 @@ pub fn run() -> gtk::glib::ExitCode {
                 });
                 style_group.add(&margin_row);
 
-                subtitle_page.add(&style_group);
-
                 // Encoding group
                 let encoding_group = adw::PreferencesGroup::new();
                 encoding_group.set_title("Encoding");
@@ -3546,7 +3542,9 @@ pub fn run() -> gtk::glib::ExitCode {
                 });
                 encoding_group.add(&codepage_row);
 
+                subtitle_page.add(&font_group);
                 subtitle_page.add(&encoding_group);
+                subtitle_page.add(&style_group);
                 prefs.add(&subtitle_page);
 
                 // DLNA page
