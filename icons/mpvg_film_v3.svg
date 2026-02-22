@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#e67e22;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#a04000;stop-opacity:1" />
+    </linearGradient>
+    <clipPath id="roundclip">
+      <rect width="128" height="128" rx="28"/>
+    </clipPath>
+  </defs>
+
+  <!-- Background -->
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+
+  <g clip-path="url(#roundclip)">
+    <!-- Top dark band -->
+    <rect x="0" y="0" width="128" height="18" fill="black" fill-opacity="0.4"/>
+    <!-- Bottom dark band -->
+    <rect x="0" y="110" width="128" height="18" fill="black" fill-opacity="0.4"/>
+
+    <!-- Top perforations — manji, suptilniji -->
+    <rect x="5"  y="5" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="17" y="5" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="29" y="5" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="41" y="5" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="53" y="5" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="65" y="5" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="77" y="5" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="89" y="5" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="101" y="5" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="113" y="5" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+
+    <!-- Bottom perforations -->
+    <rect x="5"  y="115" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="17" y="115" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="29" y="115" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="41" y="115" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="53" y="115" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="65" y="115" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="77" y="115" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="89" y="115" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="101" y="115" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+    <rect x="113" y="115" width="7" height="7" rx="1.5" fill="white" fill-opacity="0.65"/>
+  </g>
+
+  <!-- Center: play ring + triangle -->
+  <circle cx="64" cy="64" r="30" fill="black" fill-opacity="0.25"/>
+  <circle cx="64" cy="64" r="30" fill="none" stroke="white" stroke-width="2.5" stroke-opacity="0.6"/>
+  <circle cx="64" cy="64" r="22" fill="white" fill-opacity="0.18"/>
+
+  <!-- Large white play triangle -->
+  <path d="M 54 50 L 54 78 L 83 64 Z" fill="white"/>
+</svg>

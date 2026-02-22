@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#e67e22;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#a04000;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background rounded rectangle -->
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+
+  <!-- Clapperboard body -->
+  <rect x="24" y="42" width="80" height="58" rx="5" fill="white" fill-opacity="0.2" stroke="white" stroke-width="2.5"/>
+
+  <!-- Clapperboard top bar -->
+  <rect x="24" y="38" width="80" height="16" rx="5" fill="white"/>
+
+  <!-- Clapperboard diagonal stripes on top bar -->
+  <clipPath id="topbar">
+    <rect x="24" y="38" width="80" height="16" rx="5"/>
+  </clipPath>
+  <g clip-path="url(#topbar)">
+    <rect x="30" y="34" width="8" height="24" transform="rotate(-20 34 46)" fill="url(#bg)"/>
+    <rect x="48" y="34" width="8" height="24" transform="rotate(-20 52 46)" fill="url(#bg)"/>
+    <rect x="66" y="34" width="8" height="24" transform="rotate(-20 70 46)" fill="url(#bg)"/>
+    <rect x="84" y="34" width="8" height="24" transform="rotate(-20 88 46)" fill="url(#bg)"/>
+  </g>
+
+  <!-- Play triangle on body -->
+  <path d="M 52 58 L 52 82 L 78 70 Z" fill="white"/>
+</svg>

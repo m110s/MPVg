@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#e67e22;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#a04000;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background rounded rectangle -->
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+
+  <!-- Monitor screen outline -->
+  <rect x="22" y="30" width="84" height="58" rx="6" fill="none" stroke="white" stroke-width="3"/>
+
+  <!-- Screen fill (slightly transparent) -->
+  <rect x="25" y="33" width="78" height="52" rx="4" fill="white" fill-opacity="0.12"/>
+
+  <!-- Monitor stand neck -->
+  <rect x="59" y="88" width="10" height="12" fill="white"/>
+
+  <!-- Monitor stand base -->
+  <rect x="44" y="100" width="40" height="5" rx="2.5" fill="white"/>
+
+  <!-- Play triangle on screen -->
+  <path d="M 54 50 L 54 72 L 76 61 Z" fill="white"/>
+</svg>

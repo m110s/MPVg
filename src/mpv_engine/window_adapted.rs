@@ -490,6 +490,7 @@ pub fn run() -> gtk::glib::ExitCode {
         // Timer SourceIds for cancelling pending populate timers on new file load
         let subtitle_populate_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let audio_populate_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let resize_poll_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
 
         // Function to resize window based on video resolution
         // Window will never exceed a percentage of monitor size (default 70%, configurable in preferences)
@@ -498,7 +499,13 @@ pub fn run() -> gtk::glib::ExitCode {
             let window = window.clone();
             let current_metadata = current_metadata.clone();
             let config = config.clone();
+            let resize_poll_timer = resize_poll_timer.clone();
             move || {
+                // Cancel any existing resize polling timer
+                if let Some(old_id) = resize_poll_timer.borrow_mut().take() {
+                    old_id.remove();
+                }
+
                 // Skip resize if auto-resize is disabled
                 if !config.borrow().auto_resize_window {
                     return;
@@ -538,28 +545,72 @@ pub fn run() -> gtk::glib::ExitCode {
                     }
                 }
 
-                // No ffprobe data (DLNA streams) — poll MPV with "2 consecutive matches"
-                // to ensure dimensions are stable before resizing
+                // No ffprobe data (DLNA streams) — delay 500ms to let MPV start loading,
+                // then poll with "2 consecutive matches" to ensure dimensions are stable
                 let player = player.clone();
                 let window = window.clone();
-                let attempt = Rc::new(std::cell::Cell::new(0u32));
-                let prev_dims: Rc<std::cell::Cell<Option<(i64, i64)>>> = Rc::new(std::cell::Cell::new(None));
-                glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
-                    let current = attempt.get();
-                    attempt.set(current + 1);
+                let resize_poll_timer_for_closure = resize_poll_timer.clone();
+                let resize_poll_timer_for_store = resize_poll_timer.clone();
+                let id = glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+                    let resize_poll_timer = resize_poll_timer_for_closure.clone();
+                    let attempt = Rc::new(std::cell::Cell::new(0u32));
+                    let prev_dims: Rc<std::cell::Cell<Option<(i64, i64)>>> = Rc::new(std::cell::Cell::new(None));
+                    let player = player.clone();
+                    let window = window.clone();
+                    let resize_poll_timer_inner = resize_poll_timer.clone();
+                    let poll_id = glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+                        let current = attempt.get();
+                        attempt.set(current + 1);
 
-                    if let Ok(p) = player.try_borrow() {
-                        if let (Some(w), Some(h)) = (p.get_video_width(), p.get_video_height()) {
-                            let dims = (w, h);
-                            if prev_dims.get() == Some(dims) {
-                                // 2 consecutive polls agree — dimensions are stable
-                                println!("Resize from MPV (stable after {} polls): {}x{}", current + 1, w, h);
+                        if let Ok(p) = player.try_borrow() {
+                            if let (Some(w), Some(h)) = (p.get_video_width(), p.get_video_height()) {
+                                let dims = (w, h);
+                                if prev_dims.get() == Some(dims) {
+                                    // 2 consecutive polls agree — dimensions are stable
+                                    println!("Resize from MPV (stable after {} polls): {}x{}", current + 1, w, h);
+                                    use gtk::prelude::RootExt;
+                                    let display = RootExt::display(&window);
+                                    if let Some(surface) = window.surface() {
+                                        if let Some(monitor) = display.monitor_at_surface(&surface) {
+                                            let geometry = monitor.geometry();
+                                            let max_width = (geometry.width() as f64 * window_scale) as i32;
+                                            let max_height = (geometry.height() as f64 * window_scale) as i32;
+                                            let mut target_width = w as i32;
+                                            let mut target_height = h as i32;
+                                            if target_width > max_width || target_height > max_height {
+                                                let scale = (max_width as f64 / target_width as f64)
+                                                    .min(max_height as f64 / target_height as f64);
+                                                target_width = (target_width as f64 * scale) as i32;
+                                                target_height = (target_height as f64 * scale) as i32;
+                                                println!("Window resized (limited to {}% of monitor {}x{}): video {}x{} -> window {}x{}",
+                                                         (window_scale * 100.0) as i32,
+                                                         geometry.width(), geometry.height(),
+                                                         w, h, target_width, target_height);
+                                            } else {
+                                                println!("Window sized to video resolution: {}x{}", target_width, target_height);
+                                            }
+                                            window.set_default_size(target_width, target_height);
+                                        }
+                                    }
+                                    resize_poll_timer_inner.borrow_mut().take();
+                                    return glib::ControlFlow::Break;
+                                } else {
+                                    println!("Resize poll {}: got {}x{}, waiting for confirmation...", current + 1, w, h);
+                                    prev_dims.set(Some(dims));
+                                }
+                            }
+                        }
+
+                        if current >= 25 {
+                            // Give up after 5s — use last known dimensions if available
+                            if let Some((w, h)) = prev_dims.get() {
+                                println!("Resize from MPV (timeout, using last known): {}x{}", w, h);
                                 use gtk::prelude::RootExt;
                                 let display = RootExt::display(&window);
                                 if let Some(surface) = window.surface() {
                                     if let Some(monitor) = display.monitor_at_surface(&surface) {
                                         let geometry = monitor.geometry();
-                                                let max_width = (geometry.width() as f64 * window_scale) as i32;
+                                        let max_width = (geometry.width() as f64 * window_scale) as i32;
                                         let max_height = (geometry.height() as f64 * window_scale) as i32;
                                         let mut target_width = w as i32;
                                         let mut target_height = h as i32;
@@ -568,53 +619,22 @@ pub fn run() -> gtk::glib::ExitCode {
                                                 .min(max_height as f64 / target_height as f64);
                                             target_width = (target_width as f64 * scale) as i32;
                                             target_height = (target_height as f64 * scale) as i32;
-                                            println!("Window resized (limited to {}% of monitor {}x{}): video {}x{} -> window {}x{}",
-                                                     (window_scale * 100.0) as i32,
-                                                     geometry.width(), geometry.height(),
-                                                     w, h, target_width, target_height);
-                                        } else {
-                                            println!("Window sized to video resolution: {}x{}", target_width, target_height);
                                         }
                                         window.set_default_size(target_width, target_height);
                                     }
                                 }
-                                return glib::ControlFlow::Break;
                             } else {
-                                println!("Resize poll {}: got {}x{}, waiting for confirmation...", current + 1, w, h);
-                                prev_dims.set(Some(dims));
+                                println!("Warning: Could not get video dimensions after 5s");
                             }
+                            resize_poll_timer_inner.borrow_mut().take();
+                            return glib::ControlFlow::Break;
                         }
-                    }
-
-                    if current >= 25 {
-                        // Give up after 5s — use last known dimensions if available
-                        if let Some((w, h)) = prev_dims.get() {
-                            println!("Resize from MPV (timeout, using last known): {}x{}", w, h);
-                            use gtk::prelude::RootExt;
-                            let display = RootExt::display(&window);
-                            if let Some(surface) = window.surface() {
-                                if let Some(monitor) = display.monitor_at_surface(&surface) {
-                                    let geometry = monitor.geometry();
-                                        let max_width = (geometry.width() as f64 * window_scale) as i32;
-                                    let max_height = (geometry.height() as f64 * window_scale) as i32;
-                                    let mut target_width = w as i32;
-                                    let mut target_height = h as i32;
-                                    if target_width > max_width || target_height > max_height {
-                                        let scale = (max_width as f64 / target_width as f64)
-                                            .min(max_height as f64 / target_height as f64);
-                                        target_width = (target_width as f64 * scale) as i32;
-                                        target_height = (target_height as f64 * scale) as i32;
-                                    }
-                                    window.set_default_size(target_width, target_height);
-                                }
-                            }
-                        } else {
-                            println!("Warning: Could not get video dimensions after 5s");
-                        }
-                        return glib::ControlFlow::Break;
-                    }
-                    glib::ControlFlow::Continue
+                        glib::ControlFlow::Continue
+                    });
+                    *resize_poll_timer.borrow_mut() = Some(poll_id);
+                    glib::ControlFlow::Break
                 });
+                *resize_poll_timer_for_store.borrow_mut() = Some(id);
             }
         });
 

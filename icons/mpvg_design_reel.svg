@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#e67e22;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#a04000;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background rounded rectangle -->
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+
+  <!-- Film reel outer ring -->
+  <circle cx="64" cy="64" r="42" fill="none" stroke="white" stroke-width="3"/>
+
+  <!-- Reel spokes (6 segments) -->
+  <circle cx="64" cy="64" r="42" fill="white" fill-opacity="0.08"/>
+
+  <!-- Spoke cutouts — 3 large holes evenly spaced (0°, 120°, 240°) -->
+  <!-- Hole at top -->
+  <ellipse cx="64" cy="36" rx="10" ry="10" fill="url(#bg)"/>
+  <!-- Hole at bottom-right -->
+  <ellipse cx="88" cy="77" rx="10" ry="10" fill="url(#bg)"/>
+  <!-- Hole at bottom-left -->
+  <ellipse cx="40" cy="77" rx="10" ry="10" fill="url(#bg)"/>
+
+  <!-- Inner hub ring -->
+  <circle cx="64" cy="64" r="18" fill="white" fill-opacity="0.15" stroke="white" stroke-width="2.5"/>
+
+  <!-- Center hub -->
+  <circle cx="64" cy="64" r="7" fill="white"/>
+
+  <!-- Play triangle -->
+  <path d="M 57 56 L 57 72 L 75 64 Z" fill="url(#bg)"/>
+</svg>
