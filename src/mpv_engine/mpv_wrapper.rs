@@ -172,6 +172,26 @@ impl MpvWrapper {
             set_opt("sub-border-size", &config.sub_border_size.to_string());
             set_opt("sub-codepage", &config.sub_codepage);
             set_opt("sub-margin-y", &config.sub_margin_y.to_string());
+            if config.sub_bold {
+                set_opt("sub-bold", "yes");
+            }
+            if config.sub_italic {
+                set_opt("sub-italic", "yes");
+            }
+            set_opt("sub-border-style", &config.sub_border_style);
+
+            // Scale algorithm (upscaling filter)
+            set_opt("scale", &config.scale);
+
+            // Video aspect ratio override (-1 = auto/default)
+            if config.video_aspect != "-1" {
+                set_opt("video-aspect-override", &config.video_aspect);
+            }
+
+            // Deinterlace
+            if config.deinterlace {
+                set_opt("deinterlace", "yes");
+            }
 
             // Initialize mpv
             let rc = mpv_initialize(self.mpv_ctx);

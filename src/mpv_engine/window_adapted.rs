@@ -3375,6 +3375,14 @@ pub fn run() -> gtk::glib::ExitCode {
                 let hwdec_row = adw::ComboRow::new();
                 hwdec_row.set_title("Hardware Decoding");
                 hwdec_row.set_subtitle("GPU-accelerated video decoding (hwdec)");
+                hwdec_row.set_tooltip_text(Some("Hardware Decoding (hwdec)\n\n\
+                    • VAAPI — best compatibility, AV1 HW support\n\
+                    • VAAPI (copy) — copy-back to RAM\n\
+                    • Vulkan (copy) — Vulkan with copy-back\n\
+                    • Auto (copy) — auto-detect with copy-back\n\
+                    • Auto — auto-detect best method\n\
+                    • Auto (safe) — conservative auto-detect\n\
+                    • Off — software decoding only"));
                 hwdec_row.set_model(Some(&hwdec_model));
                 let current_hwdec = config.borrow().hwdec.clone();
                 let initial_hwdec_idx = hwdec_values.iter().position(|v| *v == current_hwdec).unwrap_or(0) as u32;
@@ -3411,6 +3419,10 @@ pub fn run() -> gtk::glib::ExitCode {
                 let vsync_row = adw::ComboRow::new();
                 vsync_row.set_title("Video Sync");
                 vsync_row.set_subtitle("Method for synchronizing video to display (video-sync)");
+                vsync_row.set_tooltip_text(Some("Video Sync (video-sync)\n\n\
+                    • Display Resample — smooth, synced to refresh rate\n\
+                    • Audio — sync video to audio clock\n\
+                    • Display VDrop — drop frames to match display"));
                 vsync_row.set_model(Some(&vsync_model));
                 let current_vsync = config.borrow().video_sync.clone();
                 vsync_row.set_selected(
@@ -3432,6 +3444,117 @@ pub fn run() -> gtk::glib::ExitCode {
                     }
                 });
                 video_group.add(&vsync_row);
+
+                // Scale Algorithm (ComboRow)
+                let scale_values = ["lanczos", "bilinear", "bicubic_fast", "spline16", "spline36", "spline64", "mitchell", "ewa_lanczos", "ewa_lanczossharp"];
+                let scale_labels = [
+                    "Lanczos (default, sharp)",
+                    "Bilinear (fast, soft)",
+                    "Bicubic Fast (fast, balanced)",
+                    "Spline16 (good quality)",
+                    "Spline36 (higher quality)",
+                    "Spline64 (highest spline)",
+                    "Mitchell (balanced sharpness)",
+                    "EWA Lanczos (high quality, slow)",
+                    "EWA Lanczos Sharp (sharpest, slow)",
+                ];
+                let scale_model = gtk::StringList::new(&scale_labels);
+                let scale_row = adw::ComboRow::new();
+                scale_row.set_title("Upscale Algorithm");
+                scale_row.set_subtitle("Filter used when video is upscaled to display resolution (scale)");
+                scale_row.set_tooltip_text(Some("Upscale Algorithm (scale)\n\n\
+                    • Lanczos — default, sharp edges\n\
+                    • Bilinear — fastest, soft image\n\
+                    • Bicubic Fast — fast, balanced quality\n\
+                    • Spline16 — good quality, moderate speed\n\
+                    • Spline36 — higher quality\n\
+                    • Spline64 — highest spline quality\n\
+                    • Mitchell — balanced sharpness/ringing\n\
+                    • EWA Lanczos — high quality, GPU intensive\n\
+                    • EWA Lanczos Sharp — sharpest, GPU intensive"));
+                scale_row.set_model(Some(&scale_model));
+                let current_scale = config.borrow().scale.clone();
+                scale_row.set_selected(
+                    scale_values.iter().position(|v| *v == current_scale).unwrap_or(0) as u32
+                );
+                scale_row.connect_selected_notify({
+                    let config = config.clone();
+                    let player = player.clone();
+                    move |row| {
+                        let idx = row.selected() as usize;
+                        if idx < scale_values.len() {
+                            let val = scale_values[idx];
+                            config.borrow_mut().scale = val.to_string();
+                            let _ = config.borrow().save();
+                            if let Ok(p) = player.try_borrow() {
+                                p.set_property_string("scale", val);
+                            }
+                        }
+                    }
+                });
+                video_group.add(&scale_row);
+
+                // Deinterlace (SwitchRow)
+                let deinterlace_row = adw::SwitchRow::new();
+                deinterlace_row.set_title("Deinterlace");
+                deinterlace_row.set_subtitle("Remove interlacing artifacts from old TV/DVD content (deinterlace)");
+                deinterlace_row.set_active(config.borrow().deinterlace);
+                deinterlace_row.connect_active_notify({
+                    let config = config.clone();
+                    let player = player.clone();
+                    move |row| {
+                        let val = row.is_active();
+                        config.borrow_mut().deinterlace = val;
+                        let _ = config.borrow().save();
+                        if let Ok(p) = player.try_borrow() {
+                            p.set_property_string("deinterlace", if val { "yes" } else { "no" });
+                        }
+                    }
+                });
+                video_group.add(&deinterlace_row);
+
+                // Video Aspect Ratio Override (ComboRow)
+                let aspect_values = ["-1", "4:3", "16:9", "16:10", "1.85:1", "2.35:1"];
+                let aspect_labels = [
+                    "Auto (original)",
+                    "4:3 (classic TV)",
+                    "16:9 (widescreen)",
+                    "16:10 (widescreen)",
+                    "1.85:1 (theatrical)",
+                    "2.35:1 (cinemascope)",
+                ];
+                let aspect_model = gtk::StringList::new(&aspect_labels);
+                let aspect_row = adw::ComboRow::new();
+                aspect_row.set_title("Aspect Ratio");
+                aspect_row.set_subtitle("Override video aspect ratio for incorrectly tagged files (video-aspect-override)");
+                aspect_row.set_tooltip_text(Some("Aspect Ratio (video-aspect-override)\n\n\
+                    • Auto — use original video ratio\n\
+                    • 4:3 — classic TV, old content\n\
+                    • 16:9 — modern widescreen\n\
+                    • 16:10 — widescreen monitors\n\
+                    • 1.85:1 — theatrical widescreen\n\
+                    • 2.35:1 — cinemascope, ultra-wide"));
+                aspect_row.set_model(Some(&aspect_model));
+                let current_aspect = config.borrow().video_aspect.clone();
+                aspect_row.set_selected(
+                    aspect_values.iter().position(|v| *v == current_aspect).unwrap_or(0) as u32
+                );
+                aspect_row.connect_selected_notify({
+                    let config = config.clone();
+                    let player = player.clone();
+                    move |row| {
+                        let idx = row.selected() as usize;
+                        if idx < aspect_values.len() {
+                            let val = aspect_values[idx];
+                            config.borrow_mut().video_aspect = val.to_string();
+                            let _ = config.borrow().save();
+                            if let Ok(p) = player.try_borrow() {
+                                p.set_property_string("video-aspect-override", val);
+                            }
+                        }
+                    }
+                });
+                video_group.add(&aspect_row);
 
                 video_page.add(&video_group);
                 prefs.add(&video_page);
@@ -3518,6 +3641,81 @@ pub fn run() -> gtk::glib::ExitCode {
                 style_group.set_title("Style");
                 style_group.set_description(Some("Border, shadow and position"));
 
+                // Sub Bold (SwitchRow)
+                let bold_row = adw::SwitchRow::new();
+                bold_row.set_title("Bold");
+                bold_row.set_subtitle("Force bold style on all subtitles (sub-bold)");
+                bold_row.set_active(config.borrow().sub_bold);
+                bold_row.connect_active_notify({
+                    let config = config.clone();
+                    let player = player.clone();
+                    move |row| {
+                        let val = row.is_active();
+                        config.borrow_mut().sub_bold = val;
+                        let _ = config.borrow().save();
+                        if let Ok(p) = player.try_borrow() {
+                            p.set_property_string("sub-bold", if val { "yes" } else { "no" });
+                        }
+                    }
+                });
+                style_group.add(&bold_row);
+
+                // Sub Italic (SwitchRow)
+                let italic_row = adw::SwitchRow::new();
+                italic_row.set_title("Italic");
+                italic_row.set_subtitle("Force italic style on all subtitles (sub-italic)");
+                italic_row.set_active(config.borrow().sub_italic);
+                italic_row.connect_active_notify({
+                    let config = config.clone();
+                    let player = player.clone();
+                    move |row| {
+                        let val = row.is_active();
+                        config.borrow_mut().sub_italic = val;
+                        let _ = config.borrow().save();
+                        if let Ok(p) = player.try_borrow() {
+                            p.set_property_string("sub-italic", if val { "yes" } else { "no" });
+                        }
+                    }
+                });
+                style_group.add(&italic_row);
+
+                // Sub Border Style (ComboRow)
+                let border_style_values = ["outline-and-shadow", "opaque-box", "background-box"];
+                let border_style_labels = [
+                    "Outline and Shadow",
+                    "Opaque Box",
+                    "Background Box",
+                ];
+                let border_style_model = gtk::StringList::new(&border_style_labels);
+                let border_style_row = adw::ComboRow::new();
+                border_style_row.set_title("Border Style");
+                border_style_row.set_subtitle("How subtitle borders are rendered (sub-border-style)");
+                border_style_row.set_tooltip_text(Some("Border Style (sub-border-style)\n\n\
+                    • Outline and Shadow — text outline + drop shadow\n\
+                    • Opaque Box — solid box behind each character\n\
+                    • Background Box — semi-transparent box behind text"));
+                border_style_row.set_model(Some(&border_style_model));
+                let current_border_style = config.borrow().sub_border_style.clone();
+                border_style_row.set_selected(
+                    border_style_values.iter().position(|v| *v == current_border_style).unwrap_or(0) as u32
+                );
+                border_style_row.connect_selected_notify({
+                    let config = config.clone();
+                    let player = player.clone();
+                    move |row| {
+                        let idx = row.selected() as usize;
+                        if idx < border_style_values.len() {
+                            let val = border_style_values[idx];
+                            config.borrow_mut().sub_border_style = val.to_string();
+                            let _ = config.borrow().save();
+                            if let Ok(p) = player.try_borrow() {
+                                p.set_property_string("sub-border-style", val);
+                            }
+                        }
+                    }
+                });
+                style_group.add(&border_style_row);
+
                 // Sub Border Size (SpinRow, step 0.5)
                 let border_adj = gtk::Adjustment::new(
                     config.borrow().sub_border_size, 0.0, 10.0, 0.5, 1.0, 0.0
@@ -3598,6 +3796,12 @@ pub fn run() -> gtk::glib::ExitCode {
                 let codepage_row = adw::ComboRow::new();
                 codepage_row.set_title("Character Encoding");
                 codepage_row.set_subtitle("Fallback encoding for non-UTF8 subtitle files (sub-codepage)");
+                codepage_row.set_tooltip_text(Some("Character Encoding (sub-codepage)\n\n\
+                    • Windows-1250 — Central European (Serbian, Czech, Polish)\n\
+                    • UTF-8 — Unicode, modern subtitle files\n\
+                    • Latin-1 — Western European languages\n\
+                    • CP1251 — Cyrillic (Russian, Bulgarian)\n\
+                    • CP1252 — Western European (Windows)"));
                 codepage_row.set_model(Some(&codepage_model));
                 let current_codepage = config.borrow().sub_codepage.clone();
                 codepage_row.set_selected(

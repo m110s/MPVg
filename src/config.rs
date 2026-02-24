@@ -63,6 +63,12 @@ pub struct Config {
     pub hwdec: String,
     #[serde(default = "default_video_sync")]
     pub video_sync: String,
+    #[serde(default)]
+    pub deinterlace: bool,
+    #[serde(default = "default_video_aspect")]
+    pub video_aspect: String,
+    #[serde(default = "default_scale")]
+    pub scale: String,
 
     // Subtitle settings
     #[serde(default = "default_sub_font")]
@@ -77,6 +83,12 @@ pub struct Config {
     pub sub_margin_y: i32,
     #[serde(default = "default_sub_codepage")]
     pub sub_codepage: String,
+    #[serde(default)]
+    pub sub_bold: bool,
+    #[serde(default)]
+    pub sub_italic: bool,
+    #[serde(default = "default_sub_border_style")]
+    pub sub_border_style: String,
 
     // UI settings
     #[serde(default)]
@@ -106,6 +118,9 @@ fn default_sub_border_size() -> f64 { 3.0 }
 fn default_sub_shadow_offset() -> f64 { 0.5 }
 fn default_sub_margin_y() -> i32 { 7 }
 fn default_sub_codepage() -> String { "windows-1250".into() }
+fn default_scale() -> String { "lanczos".into() }
+fn default_video_aspect() -> String { "-1".into() }
+fn default_sub_border_style() -> String { "outline-and-shadow".into() }
 fn default_ui_auto_hide_delay() -> f64 { 3.0 }
 fn default_repeat_mode() -> String { "stop".into() }
 fn default_window_scale() -> i32 { 80 }
@@ -117,12 +132,18 @@ impl Default for Config {
             save_position_on_quit: true,
             hwdec: default_hwdec(),
             video_sync: default_video_sync(),
+            deinterlace: false,
+            video_aspect: default_video_aspect(),
+            scale: default_scale(),
             sub_font: default_sub_font(),
             sub_font_size: default_sub_font_size(),
             sub_border_size: default_sub_border_size(),
             sub_shadow_offset: default_sub_shadow_offset(),
             sub_margin_y: default_sub_margin_y(),
             sub_codepage: default_sub_codepage(),
+            sub_bold: false,
+            sub_italic: false,
+            sub_border_style: default_sub_border_style(),
             time_remaining_mode: false,
             video_area_draggable: false,
             ui_auto_hide_delay: default_ui_auto_hide_delay(),
