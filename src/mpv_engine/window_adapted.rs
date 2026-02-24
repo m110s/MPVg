@@ -3198,6 +3198,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let save_pos_row = adw::SwitchRow::new();
                 save_pos_row.set_title("Remember playback position");
                 save_pos_row.set_subtitle("Resume videos from where you left off");
+                save_pos_row.set_tooltip_text(Some("When enabled, MPVg saves your position when you close a video\nand resumes from that point when you reopen it.\nPosition data is stored in ~/.config/mpvg/watch_later/"));
                 save_pos_row.set_active(config.borrow().save_position_on_quit);
 
                 save_pos_row.connect_active_notify({
@@ -3221,6 +3222,10 @@ pub fn run() -> gtk::glib::ExitCode {
                 let repeat_row = adw::ComboRow::new();
                 repeat_row.set_title("When video ends");
                 repeat_row.set_subtitle("Action to take when playback finishes");
+                repeat_row.set_tooltip_text(Some("When video ends\n\n\
+                    • Stop — pause on last frame, next play starts from beginning\n\
+                    • Repeat — loop the same file indefinitely\n\
+                    • Play next in folder — play next video alphabetically"));
                 let repeat_options = gtk::StringList::new(&["Stop", "Repeat", "Play next in folder"]);
                 repeat_row.set_model(Some(&repeat_options));
                 let current_mode = config.borrow().repeat_mode.clone();
@@ -3261,6 +3266,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let draggable_row = adw::SwitchRow::new();
                 draggable_row.set_title("Make video area draggable");
                 draggable_row.set_subtitle("Left-click and drag video to move window");
+                draggable_row.set_tooltip_text(Some("When enabled, you can move the window by clicking\nand dragging the video area. Short clicks still work normally.\nRequires 6px of movement to start dragging."));
                 draggable_row.set_active(config.borrow().video_area_draggable);
 
                 draggable_row.connect_active_notify({
@@ -3290,6 +3296,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     ))
                     .digits(1)  // one decimal place
                     .build();
+                auto_hide_row.set_tooltip_text(Some("How long to wait after mouse stops moving before\nhiding the controls bar, header bar, and cursor.\nRange: 0.5 to 9.0 seconds, in 0.5s steps."));
 
                 auto_hide_row.connect_changed({
                     let config = config.clone();
@@ -3314,6 +3321,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let auto_resize_row = adw::SwitchRow::new();
                 auto_resize_row.set_title("Auto-resize window");
                 auto_resize_row.set_subtitle("Resize window to video dimensions when loading files");
+                auto_resize_row.set_tooltip_text(Some("When enabled, the window resizes to match video dimensions\neach time a new file is loaded. Disable to keep the current\nwindow size when switching between videos."));
                 auto_resize_row.set_active(config.borrow().auto_resize_window);
 
                 auto_resize_row.connect_active_notify({
@@ -3342,6 +3350,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     ))
                     .digits(0)  // whole numbers only
                     .build();
+                window_scale_row.set_tooltip_text(Some("Limits the maximum window size relative to your monitor.\nFor example, 80% on a 1920x1080 screen means the window\nwill not exceed 1536x864 pixels. Range: 40-100%."));
 
                 window_scale_row.connect_value_notify({
                     let config = config.clone();
@@ -3498,6 +3507,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let deinterlace_row = adw::SwitchRow::new();
                 deinterlace_row.set_title("Deinterlace");
                 deinterlace_row.set_subtitle("Remove interlacing artifacts from old TV/DVD content (deinterlace)");
+                deinterlace_row.set_tooltip_text(Some("Enable for interlaced sources (old DVDs, TV recordings).\nRemoves horizontal line artifacts (combing) from video.\nNot needed for modern progressive content."));
                 deinterlace_row.set_active(config.borrow().deinterlace);
                 deinterlace_row.connect_active_notify({
                     let config = config.clone();
@@ -3592,6 +3602,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let font_model = gtk::StringList::new(&font_labels);
                 let font_row = adw::ComboRow::new();
                 font_row.set_title("Font");
+                font_row.set_tooltip_text(Some("Font family used for rendering subtitles (sub-font).\nPopulated from system-installed fonts.\nCommon choices: Roboto, Noto Sans, Arial, DejaVu Sans."));
                 font_row.set_model(Some(&font_model));
                 let current_font = config.borrow().sub_font.clone();
                 font_row.set_selected(
@@ -3622,6 +3633,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let font_size_row = adw::SpinRow::new(Some(&font_size_adj), 1.0, 0);
                 font_size_row.set_title("Font Size");
                 font_size_row.set_subtitle("sub-font-size");
+                font_size_row.set_tooltip_text(Some("Subtitle text size in pixels (sub-font-size).\nDefault: 44. Range: 8-100.\nLarger values improve readability on high-resolution displays."));
                 font_size_row.connect_value_notify({
                     let config = config.clone();
                     let player = player.clone();
@@ -3645,6 +3657,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let bold_row = adw::SwitchRow::new();
                 bold_row.set_title("Bold");
                 bold_row.set_subtitle("Force bold style on all subtitles (sub-bold)");
+                bold_row.set_tooltip_text(Some("Force bold rendering on all subtitle text (sub-bold).\nUseful for thin fonts that are hard to read on video.\nDoes not affect ASS/SSA styled subtitles."));
                 bold_row.set_active(config.borrow().sub_bold);
                 bold_row.connect_active_notify({
                     let config = config.clone();
@@ -3664,6 +3677,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let italic_row = adw::SwitchRow::new();
                 italic_row.set_title("Italic");
                 italic_row.set_subtitle("Force italic style on all subtitles (sub-italic)");
+                italic_row.set_tooltip_text(Some("Force italic rendering on all subtitle text (sub-italic).\nApplies to SRT and other plain text subtitle formats.\nDoes not affect ASS/SSA styled subtitles."));
                 italic_row.set_active(config.borrow().sub_italic);
                 italic_row.connect_active_notify({
                     let config = config.clone();
@@ -3723,6 +3737,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let border_row = adw::SpinRow::new(Some(&border_adj), 0.5, 1);
                 border_row.set_title("Border Size");
                 border_row.set_subtitle("Outline thickness around subtitle text (sub-border-size)");
+                border_row.set_tooltip_text(Some("Thickness of the outline around subtitle text (sub-border-size).\nDefault: 3.0. Range: 0-10, step 0.5.\nHigher values improve readability on bright backgrounds."));
                 border_row.connect_value_notify({
                     let config = config.clone();
                     let player = player.clone();
@@ -3744,6 +3759,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let shadow_row = adw::SpinRow::new(Some(&shadow_adj), 0.1, 1);
                 shadow_row.set_title("Shadow Offset");
                 shadow_row.set_subtitle("Shadow distance for readability (sub-shadow-offset)");
+                shadow_row.set_tooltip_text(Some("Distance of the drop shadow behind subtitle text (sub-shadow-offset).\nDefault: 0.5. Range: 0-5, step 0.1.\nAdds depth and improves readability on complex backgrounds."));
                 shadow_row.connect_value_notify({
                     let config = config.clone();
                     let player = player.clone();
@@ -3765,6 +3781,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let margin_row = adw::SpinRow::new(Some(&margin_adj), 1.0, 0);
                 margin_row.set_title("Bottom Margin");
                 margin_row.set_subtitle("Distance from bottom edge in pixels (sub-margin-y)");
+                margin_row.set_tooltip_text(Some("Vertical distance from the bottom edge of the video (sub-margin-y).\nDefault: 7. Range: 0-100 pixels.\nHigher values move subtitles further up from the bottom."));
                 margin_row.connect_value_notify({
                     let config = config.clone();
                     let player = player.clone();
@@ -3838,6 +3855,12 @@ pub fn run() -> gtk::glib::ExitCode {
                 dlna_group.set_title("DLNA Server");
                 dlna_group.set_description(Some("Configure DLNA/UPnP media server connection"));
 
+                // Default server display with tooltip
+                let default_server_tooltip = "The default DLNA server is used when opening the DLNA\n\
+                    browser from the header bar. Saves discovery time by\n\
+                    connecting directly to the saved server URL.\n\
+                    Set via 'Add to Default' button below after discovering servers.";
+
                 // Default server box (plain box instead of ActionRow)
                 let default_server_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 default_server_box.set_margin_top(8);
@@ -3875,6 +3898,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 default_listbox.set_selection_mode(gtk::SelectionMode::None);
                 default_listbox.add_css_class("boxed-list");
                 default_listbox.append(&default_row);
+                default_listbox.set_tooltip_text(Some(default_server_tooltip));
 
                 dlna_group.add(&default_listbox);
 
@@ -3884,6 +3908,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let servers_group = adw::PreferencesGroup::new();
                 servers_group.set_title("Available Servers");
                 servers_group.set_description(Some("Click 'Search DLNA' to discover servers on your network"));
+                servers_group.set_tooltip_text(Some("Discovers DLNA/UPnP media servers on your local network\nvia SSDP protocol (3 second scan). Select a server from\nthe list and click 'Add to Default' to save it."));
 
                 // ScrolledWindow for server list
                 let servers_scroll = gtk::ScrolledWindow::new();
@@ -3913,6 +3938,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 // Search button (left aligned)
                 let search_btn = gtk::Button::with_label("Search DLNA");
+                search_btn.set_tooltip_text(Some("Scan local network for DLNA/UPnP media servers (3s timeout)"));
                 search_btn.set_halign(gtk::Align::Start);
                 search_btn.set_hexpand(false);
                 button_box.append(&search_btn);
@@ -3924,6 +3950,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 // Add to default button (right aligned, initially disabled)
                 let add_default_btn = gtk::Button::with_label("Add to Default");
+                add_default_btn.set_tooltip_text(Some("Save selected server as default for quick access\nfrom the DLNA button in the header bar"));
                 add_default_btn.set_halign(gtk::Align::End);
                 add_default_btn.set_hexpand(false);
                 add_default_btn.set_sensitive(false); // Disabled until server selected
