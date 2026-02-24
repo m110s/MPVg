@@ -256,7 +256,9 @@ fn get_video_metadata_ffprobe(path: &str) -> Option<VideoMetadata> {
     }
 
     let dimensions = String::from_utf8_lossy(&dimensions_output.stdout);
-    let parts: Vec<&str> = dimensions.trim().split('x').collect();
+    // Take only first line (m2ts files may report multiple video streams)
+    let first_line = dimensions.lines().next().unwrap_or("").trim();
+    let parts: Vec<&str> = first_line.split('x').collect();
 
     let (width, height) = if parts.len() >= 2 {
         // HDR files may have extra fields from side_data (e.g., "3840x1600x")
