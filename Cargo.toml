@@ -11,7 +11,7 @@ links = "GL"
 [dependencies]
 # GTK4 i libadwaita - ažurirane verzije
 gtk = { version = "0.10", package = "gtk4", features = ["v4_18"] }
-libadwaita = { version = "0.8", features = ["v1_6"] }
+libadwaita = { version = "0.8", features = ["v1_8"] }
 glib = "0.20"
 gio = "0.20"
 

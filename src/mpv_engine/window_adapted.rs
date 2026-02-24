@@ -483,6 +483,7 @@ pub fn run() -> gtk::glib::ExitCode {
         let volume_popover_ref: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
         let dlna_popover_ref: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
         let recent_popover_ref: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
+        let menu_popover_ref: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
 
         // Store video metadata for track population
         let current_metadata: Rc<RefCell<Option<VideoMetadata>>> = Rc::new(RefCell::new(None));
@@ -1380,6 +1381,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let audio_popover_ref = audio_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
             move |_, n_press, _x, _y| {
                 // Only handle single clicks (not double-clicks)
                 if n_press == 1 {
@@ -1399,6 +1401,11 @@ pub fn run() -> gtk::glib::ExitCode {
                         }
                     }
                     if let Some(popover) = recent_popover_ref.borrow().as_ref() {
+                        if popover.is_visible() {
+                            popover.popdown();
+                        }
+                    }
+                    if let Some(popover) = menu_popover_ref.borrow().as_ref() {
                         if popover.is_visible() {
                             popover.popdown();
                         }
@@ -2317,6 +2324,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let audio_popover_ref = audio_popover_ref.clone();
             let volume_popover_ref = volume_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
             let dlna_popover = dlna_popover.clone();
             move |gesture, _, _, _| {
                 // If own popover is already open, claim event to prevent MenuButton reopen
@@ -2350,6 +2358,12 @@ pub fn run() -> gtk::glib::ExitCode {
                 if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
                     if rec_pop.is_visible() {
                         rec_pop.popdown();
+                        should_open = true;
+                    }
+                }
+                if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
+                    if menu_pop.is_visible() {
+                        menu_pop.popdown();
                         should_open = true;
                     }
                 }
@@ -3031,6 +3045,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let audio_popover_ref = audio_popover_ref.clone();
             let volume_popover_ref = volume_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
             let recent_popover = recent_popover.clone();
             move |gesture, _, _, _| {
                 // If own popover is already open, claim event to prevent MenuButton reopen
@@ -3055,7 +3070,7 @@ pub fn run() -> gtk::glib::ExitCode {
                         should_open = true;
                     }
                 }
-                if let Some (vol_pop) = volume_popover_ref.borrow().as_ref() {
+                if let Some(vol_pop) = volume_popover_ref.borrow().as_ref() {
                     if vol_pop.is_visible() {
                         vol_pop.popdown();
                         should_open = true;
@@ -3064,6 +3079,12 @@ pub fn run() -> gtk::glib::ExitCode {
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
                     if dlna_pop.is_visible() {
                         dlna_pop.popdown();
+                        should_open = true;
+                    }
+                }
+                if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
+                    if menu_pop.is_visible() {
+                        menu_pop.popdown();
                         should_open = true;
                     }
                 }
@@ -3088,7 +3109,62 @@ pub fn run() -> gtk::glib::ExitCode {
         // Create hamburger menu popover
         let menu_popover = gtk::Popover::new();
         menu_popover.set_has_arrow(true);
-        let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        menu_popover.set_autohide(false);
+        let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        menu_box.set_margin_top(4);
+        menu_box.set_margin_bottom(4);
+
+        // Keyboard Shortcuts button
+        let shortcuts_btn = gtk::Button::new();
+        shortcuts_btn.set_label("Shortcuts");
+        shortcuts_btn.set_has_frame(false);
+        shortcuts_btn.connect_clicked({
+            let window = window.clone();
+            let menu_popover = menu_popover.clone();
+            move |_| {
+                menu_popover.popdown();
+
+                // Pure AdwShortcutsDialog (standard GNOME widget)
+                let shortcuts_dialog = adw::ShortcutsDialog::new();
+
+                // Playback
+                let playback = adw::ShortcutsSection::new(Some("Playback"));
+                playback.add(adw::ShortcutsItem::new("Play / Pause", "space"));
+                shortcuts_dialog.add(playback);
+
+                // Seeking
+                let seeking = adw::ShortcutsSection::new(Some("Seeking"));
+                seeking.add(adw::ShortcutsItem::new("Seek backward 5s", "Left"));
+                seeking.add(adw::ShortcutsItem::new("Seek forward 5s", "Right"));
+                seeking.add(adw::ShortcutsItem::new("Seek backward 60s", "<Shift>Left"));
+                seeking.add(adw::ShortcutsItem::new("Seek forward 60s", "<Shift>Right"));
+                seeking.add(adw::ShortcutsItem::new("Next chapter", "Up"));
+                seeking.add(adw::ShortcutsItem::new("Previous chapter", "Down"));
+                shortcuts_dialog.add(seeking);
+
+                // Volume
+                let volume = adw::ShortcutsSection::new(Some("Volume"));
+                volume.add(adw::ShortcutsItem::new("Volume up", "plus"));
+                volume.add(adw::ShortcutsItem::new("Volume down", "minus"));
+                shortcuts_dialog.add(volume);
+
+                // Display
+                let display = adw::ShortcutsSection::new(Some("Display"));
+                display.add(adw::ShortcutsItem::new("Toggle fullscreen", "f"));
+                display.add(adw::ShortcutsItem::new("Toggle stats overlay", "<Shift>i"));
+                display.add(adw::ShortcutsItem::new("Close popover / Exit fullscreen", "Escape"));
+                shortcuts_dialog.add(display);
+
+                shortcuts_dialog.present(Some(&window));
+            }
+        });
+        menu_box.append(&shortcuts_btn);
+
+        // Separator
+        let menu_sep1 = gtk::Separator::new(gtk::Orientation::Horizontal);
+        menu_sep1.set_margin_top(2);
+        menu_sep1.set_margin_bottom(2);
+        menu_box.append(&menu_sep1);
 
         // Preferences button
         let preferences_btn = gtk::Button::new();
@@ -3844,10 +3920,6 @@ pub fn run() -> gtk::glib::ExitCode {
         });
         menu_box.append(&preferences_btn);
 
-        // Separator
-        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-        menu_box.append(&separator);
-
         // About button
         let about_btn = gtk::Button::new();
         about_btn.set_label("About MPVg");
@@ -3861,7 +3933,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 // Create about dialog
                 let about = adw::AboutDialog::new();
                 about.set_application_name("MPVg");
-                about.set_application_icon("mpvg");
+                about.set_application_icon("rs.mpvg.MPVg");
                 about.set_version("0.1.0");
                 about.set_developer_name("MPVg Team");
                 about.set_comments("Modern video player built with Rust + GTK4 + libmpv");
@@ -3876,6 +3948,58 @@ pub fn run() -> gtk::glib::ExitCode {
 
         menu_popover.set_child(Some(&menu_box));
         menu_button.set_popover(Some(&menu_popover));
+        *menu_popover_ref.borrow_mut() = Some(menu_popover.clone());
+
+        // Motion controller for hamburger menu popover (prevents UI auto-hide)
+        let menu_popover_motion = gtk::EventControllerMotion::new();
+        menu_popover_motion.connect_enter({
+            let mouse_over_ui = mouse_over_ui.clone();
+            move |_, _, _| {
+                *mouse_over_ui.borrow_mut() = true;
+            }
+        });
+        menu_popover_motion.connect_leave({
+            let mouse_over_ui = mouse_over_ui.clone();
+            move |_| {
+                *mouse_over_ui.borrow_mut() = false;
+            }
+        });
+        menu_popover.add_controller(menu_popover_motion);
+
+        // GestureClick for cross-popover close on hamburger button
+        let menu_gesture = gtk::GestureClick::new();
+        menu_gesture.connect_pressed({
+            let menu_popover = menu_popover.clone();
+            let dlna_popover_ref = dlna_popover_ref.clone();
+            let recent_popover_ref = recent_popover_ref.clone();
+            let audio_popover_ref = audio_popover_ref.clone();
+            let subtitle_popover_ref = subtitle_popover_ref.clone();
+            move |gesture, _, _, _| {
+                if menu_popover.is_visible() {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    menu_popover.popdown();
+                } else {
+                    // Close other popovers
+                    if let Some(pop) = dlna_popover_ref.borrow().as_ref() {
+                        if pop.is_visible() { pop.popdown(); }
+                    }
+                    if let Some(pop) = recent_popover_ref.borrow().as_ref() {
+                        if pop.is_visible() { pop.popdown(); }
+                    }
+                    if let Some(pop) = audio_popover_ref.borrow().as_ref() {
+                        if pop.is_visible() { pop.popdown(); }
+                    }
+                    if let Some(pop) = subtitle_popover_ref.borrow().as_ref() {
+                        if pop.is_visible() { pop.popdown(); }
+                    }
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(50), {
+                        let menu_popover = menu_popover.clone();
+                        move || { menu_popover.popup(); }
+                    });
+                }
+            }
+        });
+        menu_button.add_controller(menu_gesture);
 
         let fullscreen_header_btn = gtk::Button::new();
         fullscreen_header_btn.set_icon_name("view-fullscreen-symbolic");
@@ -3893,7 +4017,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         let info_btn = gtk::Button::new();
         info_btn.set_icon_name("info-outline-symbolic");
-        info_btn.set_tooltip_text(Some("Stats (I)"));
+        info_btn.set_tooltip_text(Some("Stats (Shift+I)"));
         info_btn.connect_clicked({
             let player = player.clone();
             move |_| {
@@ -4370,6 +4494,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let volume_popover_ref = volume_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
             let audio_popover = audio_popover.clone();
             move |gesture, _, _, _| {
                 // If own popover is already open, claim event to prevent MenuButton reopen
@@ -4402,6 +4527,12 @@ pub fn run() -> gtk::glib::ExitCode {
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
                     if dlna_pop.is_visible() {
                         dlna_pop.popdown();
+                        should_open = true;
+                    }
+                }
+                if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
+                    if menu_pop.is_visible() {
+                        menu_pop.popdown();
                         should_open = true;
                     }
                 }
@@ -4487,6 +4618,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let volume_popover_ref = volume_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
             let subtitle_popover = subtitle_popover.clone();
             move |gesture, _, _, _| {
                 // If own popover is already open, claim event to prevent MenuButton reopen
@@ -4519,6 +4651,12 @@ pub fn run() -> gtk::glib::ExitCode {
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
                     if dlna_pop.is_visible() {
                         dlna_pop.popdown();
+                        should_open = true;
+                    }
+                }
+                if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
+                    if menu_pop.is_visible() {
+                        menu_pop.popdown();
                         should_open = true;
                     }
                 }
@@ -4596,6 +4734,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let subtitle_popover_ref = subtitle_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
             move |_, _, _, _| {
                 if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
                     if aud_pop.is_visible() {
@@ -4615,6 +4754,11 @@ pub fn run() -> gtk::glib::ExitCode {
                 if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
                     if rec_pop.is_visible() {
                         rec_pop.popdown();
+                    }
+                }
+                if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
+                    if menu_pop.is_visible() {
+                        menu_pop.popdown();
                     }
                 }
             }
@@ -4725,6 +4869,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let audio_popover_ref = audio_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
             move |_, _, _, _| {
                 if let Some(popover) = subtitle_popover_ref.borrow().as_ref() {
                     if popover.is_visible() {
@@ -4742,6 +4887,11 @@ pub fn run() -> gtk::glib::ExitCode {
                     }
                 }
                 if let Some(popover) = recent_popover_ref.borrow().as_ref() {
+                    if popover.is_visible() {
+                        popover.popdown();
+                    }
+                }
+                if let Some(popover) = menu_popover_ref.borrow().as_ref() {
                     if popover.is_visible() {
                         popover.popdown();
                     }
@@ -4757,6 +4907,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let audio_popover_ref = audio_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
             move |_, _, _, _| {
                 if let Some(popover) = subtitle_popover_ref.borrow().as_ref() {
                     if popover.is_visible() {
@@ -4774,6 +4925,11 @@ pub fn run() -> gtk::glib::ExitCode {
                     }
                 }
                 if let Some(popover) = recent_popover_ref.borrow().as_ref() {
+                    if popover.is_visible() {
+                        popover.popdown();
+                    }
+                }
+                if let Some(popover) = menu_popover_ref.borrow().as_ref() {
                     if popover.is_visible() {
                         popover.popdown();
                     }
@@ -4797,6 +4953,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let mouse_over_ui = mouse_over_ui.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
             let config = config.clone();
 
             move || {
@@ -4817,6 +4974,13 @@ pub fn run() -> gtk::glib::ExitCode {
                 // Check if Recent popover is visible
                 if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
                     if rec_pop.is_visible() {
+                        is_over_ui = true;
+                    }
+                }
+
+                // Check if hamburger menu popover is visible
+                if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
+                    if menu_pop.is_visible() {
                         is_over_ui = true;
                     }
                 }
@@ -5099,8 +5263,8 @@ pub fn run() -> gtk::glib::ExitCode {
                     handled = true;
                 }
 
-                // I key for stats overlay
-                if !handled && (keyval == gtk::gdk::Key::i || keyval == gtk::gdk::Key::I) {
+                // Shift+I for stats overlay (MPV standard)
+                if !handled && keyval == gtk::gdk::Key::I && _state.contains(gtk::gdk::ModifierType::SHIFT_MASK) {
                     if let Ok(p) = player.try_borrow() {
                         p.toggle_stats();
                     }
@@ -5143,6 +5307,12 @@ pub fn run() -> gtk::glib::ExitCode {
                         }
                     }
                     if let Some(popover) = recent_popover_ref.borrow().as_ref() {
+                        if popover.is_visible() {
+                            popover.popdown();
+                            popover_closed = true;
+                        }
+                    }
+                    if let Some(popover) = menu_popover_ref.borrow().as_ref() {
                         if popover.is_visible() {
                             popover.popdown();
                             popover_closed = true;
