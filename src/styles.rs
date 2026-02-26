@@ -301,4 +301,5 @@ popover.seek-preview-popover > contents {
 popover.seek-preview-popover label {
     font-size: 12px;
 }
+
 ";

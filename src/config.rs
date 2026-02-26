@@ -107,6 +107,10 @@ pub struct Config {
     // Recent files
     #[serde(default)]
     pub recent_files: Vec<RecentFile>,
+
+    // Bookmark folders
+    #[serde(default)]
+    pub bookmark_folders: Vec<String>,
 }
 
 fn default_true() -> bool { true }
@@ -151,6 +155,7 @@ impl Default for Config {
             auto_resize_window: true,
             window_scale: default_window_scale(),
             recent_files: Vec::new(),
+            bookmark_folders: Vec::new(),
         }
     }
 }
@@ -229,5 +234,17 @@ impl Config {
     /// Get recent files (returns clone to avoid borrow issues)
     pub fn get_recent_files(&self) -> Vec<RecentFile> {
         self.recent_files.clone()
+    }
+
+    /// Add bookmark folder
+    pub fn add_bookmark_folder(&mut self, path: String) {
+        if !self.bookmark_folders.contains(&path) {
+            self.bookmark_folders.push(path);
+        }
+    }
+
+    /// Remove bookmark folder
+    pub fn remove_bookmark_folder(&mut self, path: &str) {
+        self.bookmark_folders.retain(|f| f != path);
     }
 }

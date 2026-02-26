@@ -486,6 +486,7 @@ pub fn run() -> gtk::glib::ExitCode {
         let dlna_popover_ref: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
         let recent_popover_ref: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
         let menu_popover_ref: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
+        let open_popover_ref: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
 
         // Store video metadata for track population
         let current_metadata: Rc<RefCell<Option<VideoMetadata>>> = Rc::new(RefCell::new(None));
@@ -1272,32 +1273,24 @@ pub fn run() -> gtk::glib::ExitCode {
             let audio_popover_ref = audio_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             move |_, n_press, _x, _y| {
                 // Only handle single clicks (not double-clicks)
                 if n_press == 1 {
-                    // Close subtitle popover if open
                     if let Some(popover) = subtitle_popover_ref.borrow().as_ref() {
-                        if popover.is_visible() {
-                            popover.popdown();
-                        }
+                        if popover.is_visible() { popover.popdown(); }
                     }
-                    // Close audio popover if open
                     if let Some(popover) = audio_popover_ref.borrow().as_ref() {
-                        if popover.is_visible() {
-                            popover.popdown();
-                        }
+                        if popover.is_visible() { popover.popdown(); }
                     }
-                    // Close DLNA popover if open
                     if let Some(popover) = dlna_popover_ref.borrow().as_ref() {
-                        if popover.is_visible() {
-                            popover.popdown();
-                        }
+                        if popover.is_visible() { popover.popdown(); }
                     }
-                    // Close Recent popover if open
                     if let Some(popover) = recent_popover_ref.borrow().as_ref() {
-                        if popover.is_visible() {
-                            popover.popdown();
-                        }
+                        if popover.is_visible() { popover.popdown(); }
+                    }
+                    if let Some(popover) = open_popover_ref.borrow().as_ref() {
+                        if popover.is_visible() { popover.popdown(); }
                     }
                 }
             }
@@ -1384,33 +1377,26 @@ pub fn run() -> gtk::glib::ExitCode {
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             move |_, n_press, _x, _y| {
-                // Only handle single clicks (not double-clicks)
                 if n_press == 1 {
                     if let Some(popover) = subtitle_popover_ref.borrow().as_ref() {
-                        if popover.is_visible() {
-                            popover.popdown();
-                        }
+                        if popover.is_visible() { popover.popdown(); }
                     }
                     if let Some(popover) = audio_popover_ref.borrow().as_ref() {
-                        if popover.is_visible() {
-                            popover.popdown();
-                        }
+                        if popover.is_visible() { popover.popdown(); }
                     }
                     if let Some(popover) = dlna_popover_ref.borrow().as_ref() {
-                        if popover.is_visible() {
-                            popover.popdown();
-                        }
+                        if popover.is_visible() { popover.popdown(); }
                     }
                     if let Some(popover) = recent_popover_ref.borrow().as_ref() {
-                        if popover.is_visible() {
-                            popover.popdown();
-                        }
+                        if popover.is_visible() { popover.popdown(); }
                     }
                     if let Some(popover) = menu_popover_ref.borrow().as_ref() {
-                        if popover.is_visible() {
-                            popover.popdown();
-                        }
+                        if popover.is_visible() { popover.popdown(); }
+                    }
+                    if let Some(popover) = open_popover_ref.borrow().as_ref() {
+                        if popover.is_visible() { popover.popdown(); }
                     }
                 }
             }
@@ -1639,12 +1625,38 @@ pub fn run() -> gtk::glib::ExitCode {
         // Store label reference for update_title function
         *title_label_ref.borrow_mut() = Some(title_label.clone());
 
-        let open_button = gtk::Button::new();
+        // Open MenuButton with popover (Load + Search + Bookmark folders)
+        let open_button = gtk::MenuButton::new();
         open_button.set_label("Open");
-        open_button.set_tooltip_text(Some("Open video file"));
+        open_button.set_tooltip_text(Some("Open video files and browse bookmarks"));
 
-        // File dialog sa render context kreiranje PRE učitavanja
-        open_button.connect_clicked({
+        let open_popover = gtk::Popover::new();
+        open_popover.set_position(gtk::PositionType::Bottom);
+        open_popover.set_has_arrow(true);
+        open_popover.set_autohide(false);
+        open_popover.set_offset(200, 0);
+
+        let open_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        open_main_box.set_size_request(450, -1);
+        open_main_box.set_margin_top(6);
+        open_main_box.set_margin_bottom(6);
+        open_main_box.set_margin_start(6);
+        open_main_box.set_margin_end(6);
+
+        // Load button (same pattern as subtitle Load button)
+        let open_load_btn = gtk::Button::new();
+        let open_load_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let open_load_icon = gtk::Image::from_icon_name("document-open-symbolic");
+        let open_load_label = gtk::Label::new(Some("Load"));
+        open_load_hbox.append(&open_load_icon);
+        open_load_hbox.append(&open_load_label);
+        open_load_btn.set_child(Some(&open_load_hbox));
+        open_load_btn.add_css_class("flat");
+        open_load_btn.set_margin_bottom(4);
+        open_main_box.append(&open_load_btn);
+
+        // Load button click handler — opens FileDialog
+        open_load_btn.connect_clicked({
             let window = window.clone();
             let player = player.clone();
             let video_widget = video_widget.clone();
@@ -1656,8 +1668,12 @@ pub fn run() -> gtk::glib::ExitCode {
             let current_metadata = current_metadata.clone();
             let resize_window_to_video = resize_window_to_video.clone();
             let update_title = update_title.clone();
+            let open_popover = open_popover.clone();
             move |_| {
-                println!("OPEN button clicked!");
+                println!("OPEN Load button clicked!");
+
+                // Close popover before opening file dialog
+                open_popover.popdown();
 
                 // Force realize GLArea if not already realized
                 if !video_widget.is_realized() {
@@ -1751,9 +1767,7 @@ pub fn run() -> gtk::glib::ExitCode {
                                             populate_tracks_from_metadata();
 
                                             // After MPV loads, also populate from MPV to include external subtitles
-                                            // Small delay to let MPV scan for external subtitle files
                                             schedule_subtitle_populate(500);
-
                                         }
                                         Err(_) => {
                                             eprintln!("Could not borrow player");
@@ -1769,6 +1783,526 @@ pub fn run() -> gtk::glib::ExitCode {
                 });
             }
         });
+
+        // Separator after Load
+        let open_sep1 = gtk::Separator::new(gtk::Orientation::Horizontal);
+        open_main_box.append(&open_sep1);
+
+        // Navigation header (back button + breadcrumb) — hidden at root
+        let open_nav_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        open_nav_box.set_margin_top(4);
+        open_nav_box.set_margin_bottom(4);
+
+        let open_back_btn = gtk::Button::new();
+        open_back_btn.set_icon_name("go-previous-symbolic");
+        open_back_btn.add_css_class("flat");
+        open_back_btn.set_visible(false);
+        open_nav_box.append(&open_back_btn);
+
+        let open_breadcrumb = gtk::Label::new(None);
+        open_breadcrumb.set_hexpand(true);
+        open_breadcrumb.set_xalign(0.0);
+        open_breadcrumb.set_ellipsize(gtk::pango::EllipsizeMode::Start);
+        open_breadcrumb.set_max_width_chars(1);
+        open_breadcrumb.add_css_class("dim-label");
+        open_nav_box.append(&open_breadcrumb);
+
+        open_nav_box.set_visible(false);
+        open_main_box.append(&open_nav_box);
+
+        // Search entry
+        let open_search_entry = gtk::SearchEntry::new();
+        open_search_entry.set_placeholder_text(Some("Search..."));
+        open_search_entry.set_margin_top(4);
+        open_search_entry.set_margin_bottom(4);
+        open_main_box.append(&open_search_entry);
+
+        // Escape key in search closes popover
+        let open_search_key = gtk::EventControllerKey::new();
+        open_search_key.connect_key_pressed({
+            let open_popover = open_popover.clone();
+            move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    open_popover.popdown();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            }
+        });
+        open_search_entry.add_controller(open_search_key);
+
+        // Separator after search
+        let open_sep2 = gtk::Separator::new(gtk::Orientation::Horizontal);
+        open_main_box.append(&open_sep2);
+
+        // Bookmark folders scrollable list
+        let open_scroll = gtk::ScrolledWindow::new();
+        open_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        open_scroll.set_min_content_width(450);
+        open_scroll.set_max_content_width(450);
+        open_scroll.set_min_content_height(100);
+        open_scroll.set_max_content_height(415);
+        open_scroll.set_propagate_natural_height(true);
+
+        let open_listbox = gtk::ListBox::new();
+        open_listbox.set_selection_mode(gtk::SelectionMode::None);
+        open_scroll.set_child(Some(&open_listbox));
+        open_main_box.append(&open_scroll);
+
+        open_popover.set_child(Some(&open_main_box));
+        open_button.set_popover(Some(&open_popover));
+
+        // Navigation state for folder browsing
+        let open_nav_stack: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+
+        // Helper: populate open listbox with bookmark folders (root level)
+        let populate_open_bookmarks: Rc<dyn Fn()> = Rc::new({
+            let open_listbox = open_listbox.clone();
+            let config = config.clone();
+            let open_nav_box = open_nav_box.clone();
+            let open_back_btn = open_back_btn.clone();
+            let open_breadcrumb = open_breadcrumb.clone();
+            let open_nav_stack = open_nav_stack.clone();
+            let open_search_entry = open_search_entry.clone();
+            move || {
+                // Reset navigation state
+                open_nav_stack.borrow_mut().clear();
+                open_nav_box.set_visible(false);
+                open_back_btn.set_visible(false);
+                open_breadcrumb.set_text("");
+
+                // Clear listbox
+                while let Some(row) = open_listbox.first_child() {
+                    open_listbox.remove(&row);
+                }
+
+                let bookmarks = config.borrow().bookmark_folders.clone();
+                let query = open_search_entry.text().to_string().to_lowercase();
+
+                if bookmarks.is_empty() {
+                    let placeholder = gtk::Label::new(Some("No bookmark folders\nAdd folders in Preferences → Bookmarks"));
+                    placeholder.add_css_class("dim-label");
+                    placeholder.set_margin_top(20);
+                    placeholder.set_margin_bottom(20);
+                    placeholder.set_justify(gtk::Justification::Center);
+                    let row = gtk::ListBoxRow::new();
+                    row.set_activatable(false);
+                    row.set_child(Some(&placeholder));
+                    open_listbox.append(&row);
+                    return;
+                }
+
+                for folder_path in &bookmarks {
+                    let folder_name = std::path::Path::new(folder_path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(folder_path)
+                        .to_string();
+
+                    // Filter by search query
+                    if !query.is_empty() && !folder_name.to_lowercase().contains(&query) {
+                        continue;
+                    }
+
+                    let row = gtk::ListBoxRow::new();
+                    row.set_activatable(true);
+
+                    let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                    hbox.set_margin_top(6);
+                    hbox.set_margin_bottom(6);
+                    hbox.set_margin_start(8);
+                    hbox.set_margin_end(8);
+
+                    let icon = gtk::Image::from_icon_name("folder-symbolic");
+                    hbox.append(&icon);
+
+                    let name_label = gtk::Label::new(Some(&folder_name));
+                    name_label.set_xalign(0.0);
+                    name_label.set_hexpand(true);
+                    name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    name_label.set_max_width_chars(1);
+                    hbox.append(&name_label);
+
+                    let arrow = gtk::Label::new(Some("›"));
+                    arrow.add_css_class("dim-label");
+                    hbox.append(&arrow);
+
+                    unsafe {
+                        row.set_data("bookmark_path", folder_path.clone());
+                        row.set_data("is_folder", true);
+                    }
+
+                    row.set_child(Some(&hbox));
+                    open_listbox.append(&row);
+                }
+            }
+        });
+
+        // Helper: populate open listbox with directory contents
+        let populate_open_directory: Rc<dyn Fn(&str)> = Rc::new({
+            let open_listbox = open_listbox.clone();
+            let open_search_entry = open_search_entry.clone();
+            move |dir_path: &str| {
+                // Clear listbox
+                while let Some(row) = open_listbox.first_child() {
+                    open_listbox.remove(&row);
+                }
+
+                let query = open_search_entry.text().to_string().to_lowercase();
+                let video_exts: Vec<&str> = vec!["mp4", "mkv", "avi", "webm", "mov", "flv", "wmv", "m4v", "ts", "mpg", "mpeg", "3gp", "ogv", "m2ts"];
+
+                let dir = match std::fs::read_dir(dir_path) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        eprintln!("Failed to read directory {}: {}", dir_path, e);
+                        let placeholder = gtk::Label::new(Some("Could not read directory"));
+                        placeholder.add_css_class("dim-label");
+                        placeholder.set_margin_top(20);
+                        placeholder.set_margin_bottom(20);
+                        let row = gtk::ListBoxRow::new();
+                        row.set_activatable(false);
+                        row.set_child(Some(&placeholder));
+                        open_listbox.append(&row);
+                        return;
+                    }
+                };
+
+                let mut folders: Vec<(String, String)> = Vec::new(); // (name, path)
+                let mut files: Vec<(String, String)> = Vec::new();   // (name, path)
+
+                for entry in dir.flatten() {
+                    let path = entry.path();
+                    let name = entry.file_name().to_string_lossy().to_string();
+
+                    // Skip hidden files
+                    if name.starts_with('.') {
+                        continue;
+                    }
+
+                    // Filter by search
+                    if !query.is_empty() && !name.to_lowercase().contains(&query) {
+                        continue;
+                    }
+
+                    if path.is_dir() {
+                        folders.push((name, path.to_string_lossy().to_string()));
+                    } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                        if video_exts.contains(&ext.to_lowercase().as_str()) {
+                            files.push((name, path.to_string_lossy().to_string()));
+                        }
+                    }
+                }
+
+                // Sort alphabetically case-insensitive
+                folders.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+                files.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+
+                if folders.is_empty() && files.is_empty() {
+                    let placeholder = gtk::Label::new(Some("No video files or folders"));
+                    placeholder.add_css_class("dim-label");
+                    placeholder.set_margin_top(20);
+                    placeholder.set_margin_bottom(20);
+                    let row = gtk::ListBoxRow::new();
+                    row.set_activatable(false);
+                    row.set_child(Some(&placeholder));
+                    open_listbox.append(&row);
+                    return;
+                }
+
+                // Add folders first
+                for (name, path) in &folders {
+                    let row = gtk::ListBoxRow::new();
+                    row.set_activatable(true);
+
+                    let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                    hbox.set_margin_top(6);
+                    hbox.set_margin_bottom(6);
+                    hbox.set_margin_start(8);
+                    hbox.set_margin_end(8);
+
+                    let icon = gtk::Image::from_icon_name("folder-symbolic");
+                    hbox.append(&icon);
+
+                    let name_label = gtk::Label::new(Some(name));
+                    name_label.set_xalign(0.0);
+                    name_label.set_hexpand(true);
+                    name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    name_label.set_max_width_chars(1);
+                    hbox.append(&name_label);
+
+                    let arrow = gtk::Label::new(Some("›"));
+                    arrow.add_css_class("dim-label");
+                    hbox.append(&arrow);
+
+                    unsafe {
+                        row.set_data("bookmark_path", path.clone());
+                        row.set_data("is_folder", true);
+                    }
+
+                    row.set_child(Some(&hbox));
+                    open_listbox.append(&row);
+                }
+
+                // Then video files
+                for (name, path) in &files {
+                    let row = gtk::ListBoxRow::new();
+                    row.set_activatable(true);
+
+                    let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                    hbox.set_margin_top(6);
+                    hbox.set_margin_bottom(6);
+                    hbox.set_margin_start(8);
+                    hbox.set_margin_end(8);
+
+                    let icon = gtk::Image::from_icon_name("video-x-generic-symbolic");
+                    icon.add_css_class("accent");
+                    hbox.append(&icon);
+
+                    let name_label = gtk::Label::new(Some(name));
+                    name_label.set_xalign(0.0);
+                    name_label.set_hexpand(true);
+                    name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    name_label.set_max_width_chars(1);
+                    hbox.append(&name_label);
+
+                    unsafe {
+                        row.set_data("bookmark_path", path.clone());
+                        row.set_data("is_folder", false);
+                    }
+
+                    row.set_child(Some(&hbox));
+                    open_listbox.append(&row);
+                }
+            }
+        });
+
+        // Listbox row activation — browse folder or load video
+        open_listbox.connect_row_activated({
+            let player = player.clone();
+            let video_widget = video_widget.clone();
+            let has_video = has_video.clone();
+            let pending_video_show = pending_video_show.clone();
+            let config = config.clone();
+            let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
+            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
+            let current_metadata = current_metadata.clone();
+            let resize_window_to_video = resize_window_to_video.clone();
+            let update_title = update_title.clone();
+            let open_nav_stack = open_nav_stack.clone();
+            let open_nav_box = open_nav_box.clone();
+            let open_back_btn = open_back_btn.clone();
+            let open_breadcrumb = open_breadcrumb.clone();
+            let populate_open_directory = populate_open_directory.clone();
+            let open_popover = open_popover.clone();
+            let open_search_entry = open_search_entry.clone();
+            move |_listbox, row| {
+                let path: Option<String> = unsafe { row.steal_data("bookmark_path") };
+                let is_folder: Option<bool> = unsafe { row.steal_data("is_folder") };
+
+                // Re-store data so row can be clicked again
+                if let Some(ref p) = path {
+                    unsafe { row.set_data("bookmark_path", p.clone()); }
+                }
+                if let Some(f) = is_folder {
+                    unsafe { row.set_data("is_folder", f); }
+                }
+
+                let Some(path) = path else { return };
+                let is_folder = is_folder.unwrap_or(false);
+
+                if is_folder {
+                    // Navigate into folder
+                    open_nav_stack.borrow_mut().push(path.clone());
+
+                    // Update breadcrumb
+                    let stack = open_nav_stack.borrow();
+                    let names: Vec<String> = stack.iter().map(|p| {
+                        std::path::Path::new(p)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(p)
+                            .to_string()
+                    }).collect();
+                    open_breadcrumb.set_text(&format!("/ {}", names.join(" / ")));
+                    open_nav_box.set_visible(true);
+                    open_back_btn.set_visible(true);
+
+                    // Clear search when navigating
+                    open_search_entry.set_text("");
+
+                    // Browse directory
+                    populate_open_directory(&path);
+                } else {
+                    // Load video file
+                    println!("Loading video from bookmark: {}", path);
+
+                    // Close popover
+                    open_popover.popdown();
+
+                    // Force realize GLArea if not already
+                    if !video_widget.is_realized() {
+                        video_widget.realize();
+                        let main_context = glib::MainContext::default();
+                        for _ in 0..5 {
+                            main_context.iteration(false);
+                        }
+                    }
+
+                    // Get metadata using ffprobe
+                    if let Some(metadata) = get_video_metadata_ffprobe(&path) {
+                        *current_metadata.borrow_mut() = Some(metadata);
+                    }
+
+                    match player.try_borrow_mut() {
+                        Ok(mut p) => {
+                            if let Err(e) = p.load_file(&path) {
+                                eprintln!("Failed to load file: {:?}", e);
+                                return;
+                            }
+
+                            *has_video.borrow_mut() = true;
+
+                            config.borrow_mut().add_recent_file(path.clone());
+                            let _ = config.borrow().save();
+
+                            pending_video_show.set(true);
+
+                            drop(p);
+
+                            resize_window_to_video();
+                            update_title();
+                            populate_tracks_from_metadata();
+                            schedule_subtitle_populate(500);
+                        }
+                        Err(_) => {
+                            eprintln!("Could not borrow player");
+                        }
+                    }
+                }
+            }
+        });
+
+        // Back button — navigate to parent or root
+        open_back_btn.connect_clicked({
+            let open_nav_stack = open_nav_stack.clone();
+            let open_nav_box = open_nav_box.clone();
+            let open_back_btn = open_back_btn.clone();
+            let open_breadcrumb = open_breadcrumb.clone();
+            let populate_open_bookmarks = populate_open_bookmarks.clone();
+            let populate_open_directory = populate_open_directory.clone();
+            move |_| {
+                let mut stack = open_nav_stack.borrow_mut();
+                stack.pop(); // Remove current directory
+
+                if stack.is_empty() {
+                    // Back to root — show bookmarks
+                    drop(stack);
+                    populate_open_bookmarks();
+                } else {
+                    // Back to parent directory
+                    let parent = stack.last().cloned().unwrap();
+
+                    // Update breadcrumb
+                    let names: Vec<String> = stack.iter().map(|p| {
+                        std::path::Path::new(p)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(p)
+                            .to_string()
+                    }).collect();
+                    open_breadcrumb.set_text(&format!("/ {}", names.join(" / ")));
+                    open_nav_box.set_visible(true);
+                    open_back_btn.set_visible(true);
+
+                    drop(stack);
+                    populate_open_directory(&parent);
+                }
+            }
+        });
+
+        // Search filtering
+        open_search_entry.connect_search_changed({
+            let open_nav_stack = open_nav_stack.clone();
+            let populate_open_bookmarks = populate_open_bookmarks.clone();
+            let populate_open_directory = populate_open_directory.clone();
+            move |_| {
+                let stack = open_nav_stack.borrow();
+                if stack.is_empty() {
+                    // At root — filter bookmarks
+                    drop(stack);
+                    populate_open_bookmarks();
+                } else {
+                    // Inside folder — filter directory contents
+                    let current_dir = stack.last().cloned().unwrap();
+                    drop(stack);
+                    populate_open_directory(&current_dir);
+                }
+            }
+        });
+
+        // Populate bookmarks on popover show
+        open_popover.connect_show({
+            let populate_open_bookmarks = populate_open_bookmarks.clone();
+            let open_search_entry = open_search_entry.clone();
+            move |_| {
+                open_search_entry.set_text("");
+                populate_open_bookmarks();
+            }
+        });
+
+        // Store popover ref for cross-closing
+        *open_popover_ref.borrow_mut() = Some(open_popover.clone());
+
+        // GestureClick on Open button for cross-popover closing
+        let open_click = gtk::GestureClick::new();
+        open_click.connect_pressed({
+            let subtitle_popover_ref = subtitle_popover_ref.clone();
+            let audio_popover_ref = audio_popover_ref.clone();
+            let volume_popover_ref = volume_popover_ref.clone();
+            let dlna_popover_ref = dlna_popover_ref.clone();
+            let recent_popover_ref = recent_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
+            let open_popover = open_popover.clone();
+            move |gesture, _, _, _| {
+                // If own popover is already open, claim event to prevent MenuButton reopen
+                if open_popover.is_visible() {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    open_popover.popdown();
+                    return;
+                }
+
+                let mut should_open = false;
+
+                if let Some(pop) = subtitle_popover_ref.borrow().as_ref() {
+                    if pop.is_visible() { pop.popdown(); should_open = true; }
+                }
+                if let Some(pop) = audio_popover_ref.borrow().as_ref() {
+                    if pop.is_visible() { pop.popdown(); should_open = true; }
+                }
+                if let Some(pop) = volume_popover_ref.borrow().as_ref() {
+                    if pop.is_visible() { pop.popdown(); should_open = true; }
+                }
+                if let Some(pop) = dlna_popover_ref.borrow().as_ref() {
+                    if pop.is_visible() { pop.popdown(); should_open = true; }
+                }
+                if let Some(pop) = recent_popover_ref.borrow().as_ref() {
+                    if pop.is_visible() { pop.popdown(); should_open = true; }
+                }
+                if let Some(pop) = menu_popover_ref.borrow().as_ref() {
+                    if pop.is_visible() { pop.popdown(); should_open = true; }
+                }
+
+                if should_open {
+                    let open_popover = open_popover.clone();
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+                        open_popover.popup();
+                    });
+                }
+            }
+        });
+        open_button.add_controller(open_click);
+
         header_bar.pack_start(&open_button);
 
         // Track if mouse is over UI elements (for auto-hide logic)
@@ -1794,8 +2328,8 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 // Icon based on type
                 let icon_widget = if item.is_container {
-                    let label = gtk::Label::new(Some("📁"));
-                    label.upcast::<gtk::Widget>()
+                    let img = gtk::Image::from_icon_name("folder-symbolic");
+                    img.upcast::<gtk::Widget>()
                 } else {
                     let img = gtk::Image::from_icon_name("video-x-generic-symbolic");
                     img.add_css_class("accent");
@@ -1908,8 +2442,8 @@ pub fn run() -> gtk::glib::ExitCode {
         let scrolled = gtk::ScrolledWindow::new();
         scrolled.set_min_content_width(450);
         scrolled.set_max_content_width(450);
-        scrolled.set_min_content_height(200);
-        scrolled.set_max_content_height(375);
+        scrolled.set_min_content_height(100);
+        scrolled.set_max_content_height(415);
         scrolled.set_propagate_natural_height(true);
 
         // ListBox for folders/files
@@ -2215,28 +2749,24 @@ pub fn run() -> gtk::glib::ExitCode {
             let audio_popover_ref = audio_popover_ref.clone();
             let volume_popover_ref = volume_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
 
             move |_| {
                 // Close other popovers
                 if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                    if sub_pop.is_visible() {
-                        sub_pop.popdown();
-                    }
+                    if sub_pop.is_visible() { sub_pop.popdown(); }
                 }
                 if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                    if aud_pop.is_visible() {
-                        aud_pop.popdown();
-                    }
+                    if aud_pop.is_visible() { aud_pop.popdown(); }
                 }
                 if let Some(vol_pop) = volume_popover_ref.borrow().as_ref() {
-                    if vol_pop.is_visible() {
-                        vol_pop.popdown();
-                    }
+                    if vol_pop.is_visible() { vol_pop.popdown(); }
                 }
                 if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
-                    if rec_pop.is_visible() {
-                        rec_pop.popdown();
-                    }
+                    if rec_pop.is_visible() { rec_pop.popdown(); }
+                }
+                if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
+                    if open_pop.is_visible() { open_pop.popdown(); }
                 }
 
                 println!("DLNA popover opened - loading default server from config...");
@@ -2309,7 +2839,7 @@ pub fn run() -> gtk::glib::ExitCode {
         dlna_popover.set_position(gtk::PositionType::Bottom);
         dlna_popover.set_has_arrow(true);
         dlna_popover.set_autohide(false);
-        dlna_popover.set_offset(160, 0); // Adjusted for 450px width
+        dlna_popover.set_offset(117, 0); // Adjusted for 450px width
 
         // Return focus to window when DLNA popover closes
         dlna_popover.connect_closed({
@@ -2327,9 +2857,9 @@ pub fn run() -> gtk::glib::ExitCode {
             let volume_popover_ref = volume_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             let dlna_popover = dlna_popover.clone();
             move |gesture, _, _, _| {
-                // If own popover is already open, claim event to prevent MenuButton reopen
                 if dlna_popover.is_visible() {
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                     dlna_popover.popdown();
@@ -2338,39 +2868,25 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 let mut should_open = false;
 
-                // Close other popovers and detect if any was open
                 if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                    if sub_pop.is_visible() {
-                        sub_pop.popdown();
-                        should_open = true;
-                    }
+                    if sub_pop.is_visible() { sub_pop.popdown(); should_open = true; }
                 }
                 if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                    if aud_pop.is_visible() {
-                        aud_pop.popdown();
-                        should_open = true;
-                    }
+                    if aud_pop.is_visible() { aud_pop.popdown(); should_open = true; }
                 }
                 if let Some(vol_pop) = volume_popover_ref.borrow().as_ref() {
-                    if vol_pop.is_visible() {
-                        vol_pop.popdown();
-                        should_open = true;
-                    }
+                    if vol_pop.is_visible() { vol_pop.popdown(); should_open = true; }
                 }
                 if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
-                    if rec_pop.is_visible() {
-                        rec_pop.popdown();
-                        should_open = true;
-                    }
+                    if rec_pop.is_visible() { rec_pop.popdown(); should_open = true; }
                 }
                 if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
-                    if menu_pop.is_visible() {
-                        menu_pop.popdown();
-                        should_open = true;
-                    }
+                    if menu_pop.is_visible() { menu_pop.popdown(); should_open = true; }
+                }
+                if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
+                    if open_pop.is_visible() { open_pop.popdown(); should_open = true; }
                 }
 
-                // If another popover was open, manually open DLNA after a short delay
                 if should_open {
                     let dlna_popover = dlna_popover.clone();
                     glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
@@ -2392,7 +2908,7 @@ pub fn run() -> gtk::glib::ExitCode {
         recent_popover.set_position(gtk::PositionType::Bottom);
         recent_popover.set_has_arrow(true);
         recent_popover.set_autohide(false);
-        recent_popover.set_offset(90, 0); // 20px less = shifted left
+        recent_popover.set_offset(47, 0); // 20px less = shifted left
         recent_button.set_popover(Some(&recent_popover));
 
         let recent_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -2992,26 +3508,22 @@ pub fn run() -> gtk::glib::ExitCode {
             let audio_popover_ref = audio_popover_ref.clone();
             let volume_popover_ref = volume_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             move |_| {
                 if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                    if sub_pop.is_visible() {
-                        sub_pop.popdown();
-                    }
+                    if sub_pop.is_visible() { sub_pop.popdown(); }
                 }
                 if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                    if aud_pop.is_visible() {
-                        aud_pop.popdown();
-                    }
+                    if aud_pop.is_visible() { aud_pop.popdown(); }
                 }
                 if let Some(vol_pop) = volume_popover_ref.borrow().as_ref() {
-                    if vol_pop.is_visible() {
-                        vol_pop.popdown();
-                    }
+                    if vol_pop.is_visible() { vol_pop.popdown(); }
                 }
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
-                    if dlna_pop.is_visible() {
-                        dlna_pop.popdown();
-                    }
+                    if dlna_pop.is_visible() { dlna_pop.popdown(); }
+                }
+                if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
+                    if open_pop.is_visible() { open_pop.popdown(); }
                 }
             }
         });
@@ -3048,9 +3560,9 @@ pub fn run() -> gtk::glib::ExitCode {
             let volume_popover_ref = volume_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             let recent_popover = recent_popover.clone();
             move |gesture, _, _, _| {
-                // If own popover is already open, claim event to prevent MenuButton reopen
                 if recent_popover.is_visible() {
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                     recent_popover.popdown();
@@ -3059,39 +3571,25 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 let mut should_open = false;
 
-                // Close other popovers and detect if any was open
                 if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                    if sub_pop.is_visible() {
-                        sub_pop.popdown();
-                        should_open = true;
-                    }
+                    if sub_pop.is_visible() { sub_pop.popdown(); should_open = true; }
                 }
                 if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                    if aud_pop.is_visible() {
-                        aud_pop.popdown();
-                        should_open = true;
-                    }
+                    if aud_pop.is_visible() { aud_pop.popdown(); should_open = true; }
                 }
                 if let Some(vol_pop) = volume_popover_ref.borrow().as_ref() {
-                    if vol_pop.is_visible() {
-                        vol_pop.popdown();
-                        should_open = true;
-                    }
+                    if vol_pop.is_visible() { vol_pop.popdown(); should_open = true; }
                 }
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
-                    if dlna_pop.is_visible() {
-                        dlna_pop.popdown();
-                        should_open = true;
-                    }
+                    if dlna_pop.is_visible() { dlna_pop.popdown(); should_open = true; }
                 }
                 if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
-                    if menu_pop.is_visible() {
-                        menu_pop.popdown();
-                        should_open = true;
-                    }
+                    if menu_pop.is_visible() { menu_pop.popdown(); should_open = true; }
+                }
+                if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
+                    if open_pop.is_visible() { open_pop.popdown(); should_open = true; }
                 }
 
-                // If another popover was open, manually open Recent after a short delay
                 if should_open {
                     let recent_popover = recent_popover.clone();
                     glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
@@ -4148,6 +4646,148 @@ pub fn run() -> gtk::glib::ExitCode {
                 });
                 prefs.add(&dlna_page);
 
+                // Bookmarks page
+                let bookmarks_page = adw::PreferencesPage::new();
+                bookmarks_page.set_title("Bookmarks");
+                bookmarks_page.set_icon_name(Some("user-bookmarks-symbolic"));
+
+                let bookmarks_group = adw::PreferencesGroup::new();
+                bookmarks_group.set_title("Bookmark Folders");
+                bookmarks_group.set_description(Some("Folders that appear in the Open menu for quick browsing"));
+                bookmarks_group.set_tooltip_text(Some("Bookmark folders provide quick access to your video directories.\nAdded folders appear in the Open button popover where you can\nbrowse their contents, navigate subfolders, and play videos.\nUse the trash icon to remove a folder from the list."));
+
+                // ScrolledWindow for bookmark list
+                let bookmarks_scroll = gtk::ScrolledWindow::new();
+                bookmarks_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+                bookmarks_scroll.set_min_content_height(200);
+                bookmarks_scroll.set_max_content_height(400);
+                bookmarks_scroll.set_propagate_natural_height(true);
+
+                let bookmarks_listbox = gtk::ListBox::new();
+                bookmarks_listbox.set_selection_mode(gtk::SelectionMode::None);
+                bookmarks_listbox.add_css_class("boxed-list");
+                bookmarks_scroll.set_child(Some(&bookmarks_listbox));
+
+                // Helper to populate bookmarks list in preferences
+                // Use Rc<RefCell<Option<...>>> to break circular reference (closure references itself)
+                let populate_bookmarks_prefs: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+                *populate_bookmarks_prefs.borrow_mut() = Some(Rc::new({
+                    let bookmarks_listbox = bookmarks_listbox.clone();
+                    let config = config.clone();
+                    let populate_bookmarks_prefs = populate_bookmarks_prefs.clone();
+                    move || {
+                        while let Some(row) = bookmarks_listbox.first_child() {
+                            bookmarks_listbox.remove(&row);
+                        }
+
+                        let folders = config.borrow().bookmark_folders.clone();
+
+                        if folders.is_empty() {
+                            let placeholder = gtk::Label::new(Some("No bookmark folders added"));
+                            placeholder.add_css_class("dim-label");
+                            placeholder.set_margin_top(20);
+                            placeholder.set_margin_bottom(20);
+                            let row = gtk::ListBoxRow::new();
+                            row.set_activatable(false);
+                            row.set_child(Some(&placeholder));
+                            bookmarks_listbox.append(&row);
+                            return;
+                        }
+
+                        for folder_path in &folders {
+                            let row = gtk::ListBoxRow::new();
+                            row.set_activatable(false);
+
+                            let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                            hbox.set_margin_top(8);
+                            hbox.set_margin_bottom(8);
+                            hbox.set_margin_start(12);
+                            hbox.set_margin_end(12);
+
+                            let icon = gtk::Image::from_icon_name("folder-symbolic");
+                            hbox.append(&icon);
+
+                            let path_label = gtk::Label::new(Some(folder_path));
+                            path_label.set_xalign(0.0);
+                            path_label.set_hexpand(true);
+                            path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                            hbox.append(&path_label);
+
+                            // Remove button
+                            let remove_btn = gtk::Button::from_icon_name("user-trash-symbolic");
+                            remove_btn.add_css_class("flat");
+                            remove_btn.set_valign(gtk::Align::Center);
+
+                            let folder_path_clone = folder_path.clone();
+                            let config_clone = config.clone();
+                            let populate_ref = populate_bookmarks_prefs.clone();
+                            remove_btn.connect_clicked(move |_| {
+                                config_clone.borrow_mut().remove_bookmark_folder(&folder_path_clone);
+                                let _ = config_clone.borrow().save();
+                                if let Some(f) = populate_ref.borrow().as_ref() {
+                                    f();
+                                }
+                            });
+
+                            hbox.append(&remove_btn);
+                            row.set_child(Some(&hbox));
+                            bookmarks_listbox.append(&row);
+                        }
+                    }
+                }));
+
+                // Initial populate
+                if let Some(f) = populate_bookmarks_prefs.borrow().as_ref() {
+                    f();
+                }
+
+                bookmarks_group.add(&bookmarks_scroll);
+                bookmarks_page.add(&bookmarks_group);
+
+                // Add Folder button
+                let add_folder_group = adw::PreferencesGroup::new();
+                let add_folder_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                add_folder_box.set_margin_top(6);
+                add_folder_box.set_margin_bottom(6);
+                add_folder_box.set_margin_start(6);
+
+                let add_folder_btn = gtk::Button::with_label("Add Folder");
+                add_folder_btn.set_tooltip_text(Some("Opens a folder picker to select a directory.\nThe folder will appear in the Open menu popover\nfor quick browsing of local video files."));
+                add_folder_btn.set_halign(gtk::Align::Start);
+                add_folder_btn.connect_clicked({
+                    let config = config.clone();
+                    let window = window.clone();
+                    let populate_bookmarks_prefs = populate_bookmarks_prefs.clone();
+                    move |_| {
+                        let dialog = gtk::FileDialog::builder()
+                            .title("Select Bookmark Folder")
+                            .modal(true)
+                            .build();
+
+                        dialog.select_folder(Some(&window), gio::Cancellable::NONE, {
+                            let config = config.clone();
+                            let populate_bookmarks_prefs = populate_bookmarks_prefs.clone();
+                            move |result| {
+                                if let Ok(folder) = result {
+                                    if let Some(path) = folder.path() {
+                                        let path_str = path.to_string_lossy().to_string();
+                                        config.borrow_mut().add_bookmark_folder(path_str);
+                                        let _ = config.borrow().save();
+                                        if let Some(f) = populate_bookmarks_prefs.borrow().as_ref() {
+                                            f();
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }
+                });
+                add_folder_box.append(&add_folder_btn);
+                add_folder_group.add(&add_folder_box);
+                bookmarks_page.add(&add_folder_group);
+
+                prefs.add(&bookmarks_page);
+
                 prefs.present(Some(&window));
             }
         });
@@ -4207,12 +4847,12 @@ pub fn run() -> gtk::glib::ExitCode {
             let recent_popover_ref = recent_popover_ref.clone();
             let audio_popover_ref = audio_popover_ref.clone();
             let subtitle_popover_ref = subtitle_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             move |gesture, _, _, _| {
                 if menu_popover.is_visible() {
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                     menu_popover.popdown();
                 } else {
-                    // Close other popovers
                     if let Some(pop) = dlna_popover_ref.borrow().as_ref() {
                         if pop.is_visible() { pop.popdown(); }
                     }
@@ -4223,6 +4863,9 @@ pub fn run() -> gtk::glib::ExitCode {
                         if pop.is_visible() { pop.popdown(); }
                     }
                     if let Some(pop) = subtitle_popover_ref.borrow().as_ref() {
+                        if pop.is_visible() { pop.popdown(); }
+                    }
+                    if let Some(pop) = open_popover_ref.borrow().as_ref() {
                         if pop.is_visible() { pop.popdown(); }
                     }
                     glib::timeout_add_local_once(std::time::Duration::from_millis(50), {
@@ -4696,26 +5339,22 @@ pub fn run() -> gtk::glib::ExitCode {
             let volume_popover_ref = volume_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             move |_| {
                 if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                    if sub_pop.is_visible() {
-                        sub_pop.popdown();
-                    }
+                    if sub_pop.is_visible() { sub_pop.popdown(); }
                 }
                 if let Some(vol_pop) = volume_popover_ref.borrow().as_ref() {
-                    if vol_pop.is_visible() {
-                        vol_pop.popdown();
-                    }
+                    if vol_pop.is_visible() { vol_pop.popdown(); }
                 }
                 if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
-                    if rec_pop.is_visible() {
-                        rec_pop.popdown();
-                    }
+                    if rec_pop.is_visible() { rec_pop.popdown(); }
                 }
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
-                    if dlna_pop.is_visible() {
-                        dlna_pop.popdown();
-                    }
+                    if dlna_pop.is_visible() { dlna_pop.popdown(); }
+                }
+                if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
+                    if open_pop.is_visible() { open_pop.popdown(); }
                 }
             }
         });
@@ -4728,9 +5367,9 @@ pub fn run() -> gtk::glib::ExitCode {
             let recent_popover_ref = recent_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             let audio_popover = audio_popover.clone();
             move |gesture, _, _, _| {
-                // If own popover is already open, claim event to prevent MenuButton reopen
                 if audio_popover.is_visible() {
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                     audio_popover.popdown();
@@ -4740,34 +5379,22 @@ pub fn run() -> gtk::glib::ExitCode {
                 let mut should_open = false;
 
                 if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                    if sub_pop.is_visible() {
-                        sub_pop.popdown();
-                        should_open = true;
-                    }
+                    if sub_pop.is_visible() { sub_pop.popdown(); should_open = true; }
                 }
                 if let Some(vol_pop) = volume_popover_ref.borrow().as_ref() {
-                    if vol_pop.is_visible() {
-                        vol_pop.popdown();
-                        should_open = true;
-                    }
+                    if vol_pop.is_visible() { vol_pop.popdown(); should_open = true; }
                 }
                 if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
-                    if rec_pop.is_visible() {
-                        rec_pop.popdown();
-                        should_open = true;
-                    }
+                    if rec_pop.is_visible() { rec_pop.popdown(); should_open = true; }
                 }
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
-                    if dlna_pop.is_visible() {
-                        dlna_pop.popdown();
-                        should_open = true;
-                    }
+                    if dlna_pop.is_visible() { dlna_pop.popdown(); should_open = true; }
                 }
                 if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
-                    if menu_pop.is_visible() {
-                        menu_pop.popdown();
-                        should_open = true;
-                    }
+                    if menu_pop.is_visible() { menu_pop.popdown(); should_open = true; }
+                }
+                if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
+                    if open_pop.is_visible() { open_pop.popdown(); should_open = true; }
                 }
 
                 if should_open {
@@ -4820,31 +5447,26 @@ pub fn run() -> gtk::glib::ExitCode {
             let volume_popover_ref = volume_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             move |_| {
                 if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                    if aud_pop.is_visible() {
-                        aud_pop.popdown();
-                    }
+                    if aud_pop.is_visible() { aud_pop.popdown(); }
                 }
                 if let Some(vol_pop) = volume_popover_ref.borrow().as_ref() {
-                    if vol_pop.is_visible() {
-                        vol_pop.popdown();
-                    }
+                    if vol_pop.is_visible() { vol_pop.popdown(); }
                 }
                 if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
-                    if rec_pop.is_visible() {
-                        rec_pop.popdown();
-                    }
+                    if rec_pop.is_visible() { rec_pop.popdown(); }
                 }
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
-                    if dlna_pop.is_visible() {
-                        dlna_pop.popdown();
-                    }
+                    if dlna_pop.is_visible() { dlna_pop.popdown(); }
+                }
+                if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
+                    if open_pop.is_visible() { open_pop.popdown(); }
                 }
             }
         });
 
-        // GestureClick on subtitle button to close other popovers and manually open subtitle if needed
         let subtitle_click = gtk::GestureClick::new();
         subtitle_click.connect_pressed({
             let audio_popover_ref = audio_popover_ref.clone();
@@ -4852,9 +5474,9 @@ pub fn run() -> gtk::glib::ExitCode {
             let recent_popover_ref = recent_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             let subtitle_popover = subtitle_popover.clone();
             move |gesture, _, _, _| {
-                // If own popover is already open, claim event to prevent MenuButton reopen
                 if subtitle_popover.is_visible() {
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                     subtitle_popover.popdown();
@@ -4864,34 +5486,22 @@ pub fn run() -> gtk::glib::ExitCode {
                 let mut should_open = false;
 
                 if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                    if aud_pop.is_visible() {
-                        aud_pop.popdown();
-                        should_open = true;
-                    }
+                    if aud_pop.is_visible() { aud_pop.popdown(); should_open = true; }
                 }
                 if let Some(vol_pop) = volume_popover_ref.borrow().as_ref() {
-                    if vol_pop.is_visible() {
-                        vol_pop.popdown();
-                        should_open = true;
-                    }
+                    if vol_pop.is_visible() { vol_pop.popdown(); should_open = true; }
                 }
                 if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
-                    if rec_pop.is_visible() {
-                        rec_pop.popdown();
-                        should_open = true;
-                    }
+                    if rec_pop.is_visible() { rec_pop.popdown(); should_open = true; }
                 }
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
-                    if dlna_pop.is_visible() {
-                        dlna_pop.popdown();
-                        should_open = true;
-                    }
+                    if dlna_pop.is_visible() { dlna_pop.popdown(); should_open = true; }
                 }
                 if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
-                    if menu_pop.is_visible() {
-                        menu_pop.popdown();
-                        should_open = true;
-                    }
+                    if menu_pop.is_visible() { menu_pop.popdown(); should_open = true; }
+                }
+                if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
+                    if open_pop.is_visible() { open_pop.popdown(); should_open = true; }
                 }
 
                 if should_open {
@@ -4932,26 +5542,22 @@ pub fn run() -> gtk::glib::ExitCode {
                         let subtitle_popover_ref = subtitle_popover_ref.clone();
                         let dlna_popover_ref = dlna_popover_ref.clone();
                         let recent_popover_ref = recent_popover_ref.clone();
+                        let open_popover_ref = open_popover_ref.clone();
                         move |_| {
                             if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                                if aud_pop.is_visible() {
-                                    aud_pop.popdown();
-                                }
+                                if aud_pop.is_visible() { aud_pop.popdown(); }
                             }
                             if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                                if sub_pop.is_visible() {
-                                    sub_pop.popdown();
-                                }
+                                if sub_pop.is_visible() { sub_pop.popdown(); }
                             }
                             if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
-                                if dlna_pop.is_visible() {
-                                    dlna_pop.popdown();
-                                }
+                                if dlna_pop.is_visible() { dlna_pop.popdown(); }
                             }
                             if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
-                                if rec_pop.is_visible() {
-                                    rec_pop.popdown();
-                                }
+                                if rec_pop.is_visible() { rec_pop.popdown(); }
+                            }
+                            if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
+                                if open_pop.is_visible() { open_pop.popdown(); }
                             }
                         }
                     });
@@ -4968,31 +5574,25 @@ pub fn run() -> gtk::glib::ExitCode {
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             move |_, _, _, _| {
                 if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                    if aud_pop.is_visible() {
-                        aud_pop.popdown();
-                    }
+                    if aud_pop.is_visible() { aud_pop.popdown(); }
                 }
                 if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                    if sub_pop.is_visible() {
-                        sub_pop.popdown();
-                    }
+                    if sub_pop.is_visible() { sub_pop.popdown(); }
                 }
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
-                    if dlna_pop.is_visible() {
-                        dlna_pop.popdown();
-                    }
+                    if dlna_pop.is_visible() { dlna_pop.popdown(); }
                 }
                 if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
-                    if rec_pop.is_visible() {
-                        rec_pop.popdown();
-                    }
+                    if rec_pop.is_visible() { rec_pop.popdown(); }
                 }
                 if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
-                    if menu_pop.is_visible() {
-                        menu_pop.popdown();
-                    }
+                    if menu_pop.is_visible() { menu_pop.popdown(); }
+                }
+                if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
+                    if open_pop.is_visible() { open_pop.popdown(); }
                 }
             }
         });
@@ -5103,37 +5703,30 @@ pub fn run() -> gtk::glib::ExitCode {
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             move |_, _, _, _| {
                 if let Some(popover) = subtitle_popover_ref.borrow().as_ref() {
-                    if popover.is_visible() {
-                        popover.popdown();
-                    }
+                    if popover.is_visible() { popover.popdown(); }
                 }
                 if let Some(popover) = audio_popover_ref.borrow().as_ref() {
-                    if popover.is_visible() {
-                        popover.popdown();
-                    }
+                    if popover.is_visible() { popover.popdown(); }
                 }
                 if let Some(popover) = dlna_popover_ref.borrow().as_ref() {
-                    if popover.is_visible() {
-                        popover.popdown();
-                    }
+                    if popover.is_visible() { popover.popdown(); }
                 }
                 if let Some(popover) = recent_popover_ref.borrow().as_ref() {
-                    if popover.is_visible() {
-                        popover.popdown();
-                    }
+                    if popover.is_visible() { popover.popdown(); }
                 }
                 if let Some(popover) = menu_popover_ref.borrow().as_ref() {
-                    if popover.is_visible() {
-                        popover.popdown();
-                    }
+                    if popover.is_visible() { popover.popdown(); }
+                }
+                if let Some(popover) = open_popover_ref.borrow().as_ref() {
+                    if popover.is_visible() { popover.popdown(); }
                 }
             }
         });
         header_bar.add_controller(header_click);
 
-        // Click on controls_toolbar to close popovers (except when clicking on buttons)
         let controls_click = gtk::GestureClick::new();
         controls_click.connect_pressed({
             let subtitle_popover_ref = subtitle_popover_ref.clone();
@@ -5141,31 +5734,25 @@ pub fn run() -> gtk::glib::ExitCode {
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             move |_, _, _, _| {
                 if let Some(popover) = subtitle_popover_ref.borrow().as_ref() {
-                    if popover.is_visible() {
-                        popover.popdown();
-                    }
+                    if popover.is_visible() { popover.popdown(); }
                 }
                 if let Some(popover) = audio_popover_ref.borrow().as_ref() {
-                    if popover.is_visible() {
-                        popover.popdown();
-                    }
+                    if popover.is_visible() { popover.popdown(); }
                 }
                 if let Some(popover) = dlna_popover_ref.borrow().as_ref() {
-                    if popover.is_visible() {
-                        popover.popdown();
-                    }
+                    if popover.is_visible() { popover.popdown(); }
                 }
                 if let Some(popover) = recent_popover_ref.borrow().as_ref() {
-                    if popover.is_visible() {
-                        popover.popdown();
-                    }
+                    if popover.is_visible() { popover.popdown(); }
                 }
                 if let Some(popover) = menu_popover_ref.borrow().as_ref() {
-                    if popover.is_visible() {
-                        popover.popdown();
-                    }
+                    if popover.is_visible() { popover.popdown(); }
+                }
+                if let Some(popover) = open_popover_ref.borrow().as_ref() {
+                    if popover.is_visible() { popover.popdown(); }
                 }
             }
         });
@@ -5187,6 +5774,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
             let config = config.clone();
 
             move || {
@@ -5197,25 +5785,18 @@ pub fn run() -> gtk::glib::ExitCode {
                 let mut is_over_ui = *mouse_over_ui.borrow();
                 let delay = config.borrow().ui_auto_hide_delay;
 
-                // Check if DLNA popover (or any nested popover) is visible
+                // Check if any header popover is visible
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
-                    if dlna_pop.is_visible() {
-                        is_over_ui = true;
-                    }
+                    if dlna_pop.is_visible() { is_over_ui = true; }
                 }
-
-                // Check if Recent popover is visible
                 if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
-                    if rec_pop.is_visible() {
-                        is_over_ui = true;
-                    }
+                    if rec_pop.is_visible() { is_over_ui = true; }
                 }
-
-                // Check if hamburger menu popover is visible
                 if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
-                    if menu_pop.is_visible() {
-                        is_over_ui = true;
-                    }
+                    if menu_pop.is_visible() { is_over_ui = true; }
+                }
+                if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
+                    if open_pop.is_visible() { is_over_ui = true; }
                 }
 
                 // If delay seconds passed AND mouse is NOT over UI, hide UI and cursor
@@ -5323,6 +5904,22 @@ pub fn run() -> gtk::glib::ExitCode {
             }
         });
         dlna_popover.add_controller(dlna_popover_motion);
+
+        // Add motion controller to Open popover
+        let open_popover_motion = gtk::EventControllerMotion::new();
+        open_popover_motion.connect_enter({
+            let mouse_over_ui = mouse_over_ui.clone();
+            move |_, _, _| {
+                *mouse_over_ui.borrow_mut() = true;
+            }
+        });
+        open_popover_motion.connect_leave({
+            let mouse_over_ui = mouse_over_ui.clone();
+            move |_| {
+                *mouse_over_ui.borrow_mut() = false;
+            }
+        });
+        open_popover.add_controller(open_popover_motion);
 
         let motion_controller = gtk::EventControllerMotion::new();
 
@@ -5546,6 +6143,12 @@ pub fn run() -> gtk::glib::ExitCode {
                         }
                     }
                     if let Some(popover) = menu_popover_ref.borrow().as_ref() {
+                        if popover.is_visible() {
+                            popover.popdown();
+                            popover_closed = true;
+                        }
+                    }
+                    if let Some(popover) = open_popover_ref.borrow().as_ref() {
                         if popover.is_visible() {
                             popover.popdown();
                             popover_closed = true;
