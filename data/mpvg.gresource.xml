@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/com/github/mpvg/icons">
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-audio-symbolic.svg">icons/scalable/actions/mpvg-audio-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-subtitles-symbolic.svg">icons/scalable/actions/mpvg-subtitles-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-stats-symbolic.svg">icons/scalable/actions/mpvg-stats-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-play-symbolic.svg">icons/scalable/actions/mpvg-play-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-pause-symbolic.svg">icons/scalable/actions/mpvg-pause-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-stop-symbolic.svg">icons/scalable/actions/mpvg-stop-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-seek-backward-symbolic.svg">icons/scalable/actions/mpvg-seek-backward-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-seek-forward-symbolic.svg">icons/scalable/actions/mpvg-seek-forward-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-fullscreen-symbolic.svg">icons/scalable/actions/mpvg-fullscreen-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-fullscreen-exit-symbolic.svg">icons/scalable/actions/mpvg-fullscreen-exit-symbolic.svg</file>
+  </gresource>
+</gresources>

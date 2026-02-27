@@ -370,13 +370,21 @@ headerbar.osd windowcontrols button:focus {{
     outline: none;
 }}
 
-/* Seek preview popover - compact padding for thumbnail + timestamp */
+/* Seek preview popover - hardcoded opacity, not affected by popover opacity setting */
+popover.seek-preview-popover > arrow,
+popover.seek-preview-popover > contents {{
+    background: rgba(0, 0, 0, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+}}
+
 popover.seek-preview-popover > contents {{
     padding: 4px;
 }}
 
 popover.seek-preview-popover label {{
     font-size: 12px;
+    font-weight: bold;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
 }}
 
 "#)

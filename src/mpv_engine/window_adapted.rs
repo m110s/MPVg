@@ -4153,7 +4153,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 // Subtitle page
                 let subtitle_page = adw::PreferencesPage::new();
                 subtitle_page.set_title("Subtitle");
-                subtitle_page.set_icon_name(Some("media-view-subtitles-symbolic"));
+                subtitle_page.set_icon_name(Some("mpvg-subtitles-symbolic"));
 
                 // Font group
                 let font_group = adw::PreferencesGroup::new();
@@ -4961,7 +4961,7 @@ pub fn run() -> gtk::glib::ExitCode {
         menu_button.add_controller(menu_gesture);
 
         let fullscreen_header_btn = gtk::Button::new();
-        fullscreen_header_btn.set_icon_name("view-fullscreen-symbolic");
+        fullscreen_header_btn.set_icon_name("mpvg-fullscreen-symbolic");
         fullscreen_header_btn.set_tooltip_text(Some("Fullscreen"));
         fullscreen_header_btn.connect_clicked({
             let window = window.clone();
@@ -4975,7 +4975,7 @@ pub fn run() -> gtk::glib::ExitCode {
         });
 
         let info_btn = gtk::Button::new();
-        info_btn.set_icon_name("info-outline-symbolic");
+        info_btn.set_icon_name("mpvg-stats-symbolic");
         info_btn.set_tooltip_text(Some("Stats (Shift+I)"));
         info_btn.connect_clicked({
             let player = player.clone();
@@ -5029,7 +5029,7 @@ pub fn run() -> gtk::glib::ExitCode {
         let transport_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 
         let seek_back_btn = gtk::Button::new();
-        seek_back_btn.set_icon_name("media-seek-backward-symbolic");
+        seek_back_btn.set_icon_name("mpvg-seek-backward-symbolic");
         seek_back_btn.set_tooltip_text(Some("Seek backward 5s"));
         seek_back_btn.connect_clicked({
             let player = player.clone();
@@ -5041,7 +5041,7 @@ pub fn run() -> gtk::glib::ExitCode {
         });
 
         let play_pause_btn = gtk::Button::new();
-        play_pause_btn.set_icon_name("media-playback-start-symbolic");
+        play_pause_btn.set_icon_name("mpvg-play-symbolic");
         play_pause_btn.set_tooltip_text(Some("Play/Pause"));
         play_pause_btn.connect_clicked({
             let player = player.clone();
@@ -5056,22 +5056,22 @@ pub fn run() -> gtk::glib::ExitCode {
                 if let Ok(mut p) = player.try_borrow_mut() {
                     if p.is_paused() {
                         let _ = p.play();
-                        play_pause_btn.set_icon_name("media-playback-pause-symbolic");
+                        play_pause_btn.set_icon_name("mpvg-pause-symbolic");
                     } else {
                         let _ = p.pause();
-                        play_pause_btn.set_icon_name("media-playback-start-symbolic");
+                        play_pause_btn.set_icon_name("mpvg-play-symbolic");
                     }
                 }
             }
         });
 
         let stop_btn = gtk::Button::new();
-        stop_btn.set_icon_name("media-playback-stop-symbolic");
+        stop_btn.set_icon_name("mpvg-stop-symbolic");
         stop_btn.set_tooltip_text(Some("Stop"));
         // stop_btn.connect_clicked is set up after seek_bar/time_labels are created (below)
 
         let seek_forward_btn = gtk::Button::new();
-        seek_forward_btn.set_icon_name("media-seek-forward-symbolic");
+        seek_forward_btn.set_icon_name("mpvg-seek-forward-symbolic");
         seek_forward_btn.set_tooltip_text(Some("Seek forward 5s"));
         seek_forward_btn.connect_clicked({
             let player = player.clone();
@@ -5203,7 +5203,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     *has_video.borrow_mut() = false;
                     // Force render cycle to clear GLArea to black (prevents stale frame flash)
                     video_widget.queue_render();
-                    play_pause_btn.set_icon_name("media-playback-start-symbolic");
+                    play_pause_btn.set_icon_name("mpvg-play-symbolic");
                     seek_bar.set_value(0.0);
                     seek_bar.set_range(0.0, 1.0);
                     current_time_label.set_text("00:00");
@@ -5388,7 +5388,7 @@ pub fn run() -> gtk::glib::ExitCode {
         // Helper closure to populate track popovers when video loads
         // Audio track selection button
         let audio_btn = gtk::MenuButton::new();
-        audio_btn.set_icon_name("audio-card-symbolic");
+        audio_btn.set_icon_name("mpvg-audio-symbolic");
         audio_btn.set_tooltip_text(Some("Audio Track"));
 
         // Create audio tracks popover
@@ -5494,7 +5494,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         // Subtitle selection button
         let subtitle_btn = gtk::MenuButton::new();
-        subtitle_btn.set_icon_name("media-view-subtitles-symbolic");
+        subtitle_btn.set_icon_name("mpvg-subtitles-symbolic");
         subtitle_btn.set_tooltip_text(Some("Subtitles"));
 
         // Create subtitle tracks popover
@@ -6348,10 +6348,10 @@ pub fn run() -> gtk::glib::ExitCode {
             let player = player.clone();
             move |window| {
                 if window.is_fullscreen() {
-                    fullscreen_header_btn.set_icon_name("view-restore-symbolic");
+                    fullscreen_header_btn.set_icon_name("mpvg-fullscreen-exit-symbolic");
                     fullscreen_header_btn.set_tooltip_text(Some("Exit Fullscreen"));
                 } else {
-                    fullscreen_header_btn.set_icon_name("view-fullscreen-symbolic");
+                    fullscreen_header_btn.set_icon_name("mpvg-fullscreen-symbolic");
                     fullscreen_header_btn.set_tooltip_text(Some("Fullscreen"));
                 }
                 // Re-render current frame when toggling fullscreen while paused
@@ -6371,6 +6371,19 @@ pub fn run() -> gtk::glib::ExitCode {
             &css_provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
+
+        // Register custom icons (mpvg-audio-symbolic, mpvg-subtitles-symbolic)
+        {
+            let display = gtk::prelude::WidgetExt::display(&window);
+            let icon_theme = gtk::IconTheme::for_display(&display);
+
+            // Load compiled gresource with custom icons
+            let gresource_bytes = glib::Bytes::from_static(include_bytes!("../../data/mpvg.gresource"));
+            if let Ok(resource) = gio::Resource::from_data(&gresource_bytes) {
+                gio::resources_register(&resource);
+                icon_theme.add_resource_path("/com/github/mpvg/icons");
+            }
+        }
 
         // Fast timer: process MPV events frequently (like Ecotube's event-driven wakeup)
         // This must NOT be in the same timer as UI updates to avoid blocking seekbar
@@ -6406,7 +6419,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 // When no video loaded, reset state and uninhibit screen saver
                 if !*has_video.borrow() {
                     last_duration.set(0.0);
-                    play_pause_btn.set_icon_name("media-playback-start-symbolic");
+                    play_pause_btn.set_icon_name("mpvg-play-symbolic");
                     seek_bar.set_sensitive(false); // Disable seekbar when no video
                     if inhibit_cookie.get() != 0 {
                         app.uninhibit(inhibit_cookie.get());
@@ -6424,9 +6437,9 @@ pub fn run() -> gtk::glib::ExitCode {
                     // Update play/pause button icon and screen saver inhibit
                     let video_playing = !p.is_paused();
                     if p.is_paused() {
-                        play_pause_btn.set_icon_name("media-playback-start-symbolic");
+                        play_pause_btn.set_icon_name("mpvg-play-symbolic");
                     } else {
-                        play_pause_btn.set_icon_name("media-playback-pause-symbolic");
+                        play_pause_btn.set_icon_name("mpvg-pause-symbolic");
                     }
 
                     // Inhibit screen saver / suspend while video is playing
