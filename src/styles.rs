@@ -13,6 +13,8 @@ headerbar.osd {
     border: none;
     border-radius: 0;
     margin: 0;
+    padding-left: 15px;
+    padding-right: 15px;
     box-shadow: none;
 }
 
@@ -22,6 +24,8 @@ headerbar.osd {
     border: none;
     border-radius: 0;
     margin: 0;
+    padding-left: 20px;
+    padding-right: 30px;
     box-shadow: none;
 }
 "#)

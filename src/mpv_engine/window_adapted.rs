@@ -1634,7 +1634,7 @@ pub fn run() -> gtk::glib::ExitCode {
         open_popover.set_position(gtk::PositionType::Bottom);
         open_popover.set_has_arrow(true);
         open_popover.set_autohide(false);
-        open_popover.set_offset(205, 0);
+        open_popover.set_offset(200, 0);
 
         let open_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         open_main_box.set_size_request(450, -1);
@@ -2839,7 +2839,7 @@ pub fn run() -> gtk::glib::ExitCode {
         dlna_popover.set_position(gtk::PositionType::Bottom);
         dlna_popover.set_has_arrow(true);
         dlna_popover.set_autohide(false);
-        dlna_popover.set_offset(122, 0); // Adjusted for 450px width
+        dlna_popover.set_offset(117, 0); // Adjusted for 450px width
 
         // Return focus to window when DLNA popover closes
         dlna_popover.connect_closed({
@@ -2908,7 +2908,7 @@ pub fn run() -> gtk::glib::ExitCode {
         recent_popover.set_position(gtk::PositionType::Bottom);
         recent_popover.set_has_arrow(true);
         recent_popover.set_autohide(false);
-        recent_popover.set_offset(52, 0);
+        recent_popover.set_offset(47, 0);
         recent_button.set_popover(Some(&recent_popover));
 
         let recent_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
