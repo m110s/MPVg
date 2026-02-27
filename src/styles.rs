@@ -1,6 +1,9 @@
 // src/styles.rs
 
-pub fn generate_css(bar_opacity: i32, edge_to_edge: bool) -> String {
+pub fn generate_css(bar_opacity: i32, edge_to_edge: bool, popover_opacity: i32) -> String {
+    let pop_alpha = popover_opacity as f64 / 100.0;
+    let pop_border_alpha = (pop_alpha * 0.38).min(0.25);  // 0.25 at 65%
+    let pop_shadow_alpha = (pop_alpha * 1.08).min(0.7);   // 0.7 at 65%
     // Bar-specific styles depend on mode
     let bar_css = if edge_to_edge {
         // Edge-to-edge mode: no margin, no border-radius, gradient shadow background
@@ -8,7 +11,7 @@ pub fn generate_css(bar_opacity: i32, edge_to_edge: bool) -> String {
         String::from(r#"
 /* OSD Header - edge-to-edge with gradient shadow */
 headerbar.osd {
-    background: linear-gradient(180deg, rgba(0, 0, 0, 0.3) 0%, rgba(0, 0, 0, 0.15) 40%, rgba(0, 0, 0, 0) 100%);
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0.2) 40%, rgba(0, 0, 0, 0) 100%);
     color: white;
     border: none;
     border-radius: 0;
@@ -20,7 +23,7 @@ headerbar.osd {
 
 /* OSD Controls - edge-to-edge with gradient shadow */
 .toolbar.osd {
-    background: linear-gradient(0deg, rgba(0, 0, 0, 0.4) 0%, rgba(0, 0, 0, 0.2) 40%, rgba(0, 0, 0, 0) 100%);
+    background: linear-gradient(0deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.25) 40%, rgba(0, 0, 0, 0) 100%);
     border: none;
     border-radius: 0;
     margin: 0;
@@ -69,6 +72,13 @@ headerbar.osd {{
         "text-shadow: 0px 1px 6px rgba(0, 0, 0, 0.6);\n    -gtk-icon-shadow: 0px 1px 6px rgba(0, 0, 0, 0.6);"
     } else {
         ""
+    };
+
+    // Chapter marker shadow — stronger in edge-to-edge mode for visibility on bright scenes
+    let chapter_shadow = if edge_to_edge {
+        "box-shadow: 0 0 3px 1px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.5);"
+    } else {
+        "box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);"
     };
 
     format!(r#"
@@ -147,7 +157,7 @@ headerbar.osd button:active {{
 .toolbar.osd scale trough {{
     background: rgba(255, 255, 255, 0.2);
     border-radius: 1px;
-    min-height: 2px;
+    min-height: 1px;
 }}
 
 .toolbar.osd scale highlight {{
@@ -173,15 +183,15 @@ headerbar.osd button:active {{
     background-color: rgba(255, 193, 7, 0.7);  /* Golden-orange */
     min-width: 3px;
     min-height: 8px;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    {chapter_shadow}
 }}
 
 /* General popover styling - works for all popovers (subtitle, audio, DLNA) */
 /* Arrow and contents MUST have matching styles - arrow does not support box-shadow */
 popover.background > arrow,
 popover.background > contents {{
-    background: rgba(0, 0, 0, 0.65);
-    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(0, 0, 0, {pop_alpha});
+    border: 1px solid rgba(255, 255, 255, {pop_border_alpha});
     box-shadow: none;
 }}
 
@@ -234,12 +244,12 @@ popover.background separator {{
 
 /* Volume Button popup - koristi OSD stil za floating popover */
 volumebutton popover.osd {{
-    background: rgba(0, 0, 0, 0.9);
-    border: 1px solid rgba(255, 255, 255, 0.15);
+    background: rgba(0, 0, 0, {pop_alpha});
+    border: 1px solid rgba(255, 255, 255, {pop_border_alpha});
     border-radius: 12px;
     padding: 12px;
     margin: 6px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, {pop_shadow_alpha});
 }}
 
 /* Forsiraj volume popup da bude iznad */

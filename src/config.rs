@@ -107,6 +107,8 @@ pub struct Config {
     pub bar_opacity: i32,  // Floating bars opacity 30-100% (step 10)
     #[serde(default)]
     pub edge_to_edge_bars: bool,  // Full transparency: edge-to-edge bars with gradient shadow
+    #[serde(default = "default_popover_opacity")]
+    pub popover_opacity: i32,  // Popover background opacity 30-100% (step 10)
 
     // Recent files
     #[serde(default)]
@@ -133,6 +135,7 @@ fn default_ui_auto_hide_delay() -> f64 { 3.0 }
 fn default_repeat_mode() -> String { "stop".into() }
 fn default_window_scale() -> i32 { 80 }
 fn default_bar_opacity() -> i32 { 80 }
+fn default_popover_opacity() -> i32 { 65 }
 
 impl Default for Config {
     fn default() -> Self {
@@ -161,6 +164,7 @@ impl Default for Config {
             window_scale: default_window_scale(),
             bar_opacity: default_bar_opacity(),
             edge_to_edge_bars: false,
+            popover_opacity: default_popover_opacity(),
             recent_files: Vec::new(),
             bookmark_folders: Vec::new(),
         }

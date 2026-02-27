@@ -3820,8 +3820,8 @@ pub fn run() -> gtk::glib::ExitCode {
                         config.borrow().bar_opacity as f64,  // current value
                         30.0,   // min
                         100.0,  // max
-                        10.0,   // step increment
-                        10.0,   // page increment
+                        5.0,    // step increment
+                        5.0,    // page increment
                         0.0,    // page size
                     ))
                     .digits(0)
@@ -3837,16 +3837,16 @@ pub fn run() -> gtk::glib::ExitCode {
                         if let Err(e) = config.borrow().save() {
                             eprintln!("Failed to save config: {}", e);
                         }
-                        css_provider.load_from_string(&generate_css(value, config.borrow().edge_to_edge_bars));
+                        css_provider.load_from_string(&generate_css(value, config.borrow().edge_to_edge_bars, config.borrow().popover_opacity));
                     }
                 });
                 interface_group.add(&bar_opacity_row);
 
                 // Edge-to-edge bars (full transparency with gradient shadow)
                 let edge_row = adw::SwitchRow::new();
-                edge_row.set_title("Edge-to-edge bars");
+                edge_row.set_title("Edge-to-edge bars - full transparency");
                 edge_row.set_subtitle("Bars stretch to window edges with gradient shadow");
-                edge_row.set_tooltip_text(Some("When enabled, the header and controls bars extend to\nthe window edges without background, using a gradient\nshadow for readability (like Cine player).\nThe opacity slider is ignored in this mode."));
+                edge_row.set_tooltip_text(Some("When enabled, the header and controls bars extend to\nthe window edges without background, using a gradient\nshadow for readability.\nThe opacity slider is ignored in this mode."));
                 edge_row.set_active(config.borrow().edge_to_edge_bars);
 
                 edge_row.connect_active_notify({
@@ -3860,11 +3860,36 @@ pub fn run() -> gtk::glib::ExitCode {
                             eprintln!("Failed to save config: {}", e);
                         }
                         bar_opacity_row.set_sensitive(!active);
-                        css_provider.load_from_string(&generate_css(config.borrow().bar_opacity, active));
+                        css_provider.load_from_string(&generate_css(config.borrow().bar_opacity, active, config.borrow().popover_opacity));
                     }
                 });
                 bar_opacity_row.set_sensitive(!config.borrow().edge_to_edge_bars);
                 interface_group.add(&edge_row);
+
+                // Popover opacity
+                let popover_opacity_row = adw::SpinRow::new(
+                    Some(&gtk::Adjustment::new(
+                        config.borrow().popover_opacity as f64,
+                        30.0, 100.0, 5.0, 5.0, 0.0,
+                    )),
+                    5.0, 0,
+                );
+                popover_opacity_row.set_title("Popover opacity");
+                popover_opacity_row.set_subtitle("Background opacity for all popup menus (30-100%)");
+
+                popover_opacity_row.connect_value_notify({
+                    let config = config.clone();
+                    let css_provider = css_provider.clone();
+                    move |row| {
+                        let value = row.value() as i32;
+                        config.borrow_mut().popover_opacity = value;
+                        if let Err(e) = config.borrow().save() {
+                            eprintln!("Failed to save config: {}", e);
+                        }
+                        css_provider.load_from_string(&generate_css(config.borrow().bar_opacity, config.borrow().edge_to_edge_bars, value));
+                    }
+                });
+                interface_group.add(&popover_opacity_row);
 
                 general_page.add(&interface_group);
 
@@ -5727,6 +5752,9 @@ pub fn run() -> gtk::glib::ExitCode {
         popup.set_has_arrow(true);
         popup.set_offset(0, -5); // Move 5px more up
 
+        // Store volume popover reference for auto-hide check
+        *volume_popover_ref.borrow_mut() = Some(popup.clone());
+
         right_controls.append(&volume_btn);
 
         // Scroll wheel on video to control volume
@@ -5833,6 +5861,9 @@ pub fn run() -> gtk::glib::ExitCode {
             let recent_popover_ref = recent_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
             let open_popover_ref = open_popover_ref.clone();
+            let subtitle_popover_ref = subtitle_popover_ref.clone();
+            let audio_popover_ref = audio_popover_ref.clone();
+            let volume_popover_ref = volume_popover_ref.clone();
             let config = config.clone();
 
             move || {
@@ -5843,7 +5874,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let mut is_over_ui = *mouse_over_ui.borrow();
                 let delay = config.borrow().ui_auto_hide_delay;
 
-                // Check if any header popover is visible
+                // Check if any popover is visible (header or toolbar)
                 if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
                     if dlna_pop.is_visible() { is_over_ui = true; }
                 }
@@ -5855,6 +5886,15 @@ pub fn run() -> gtk::glib::ExitCode {
                 }
                 if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
                     if open_pop.is_visible() { is_over_ui = true; }
+                }
+                if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
+                    if sub_pop.is_visible() { is_over_ui = true; }
+                }
+                if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
+                    if aud_pop.is_visible() { is_over_ui = true; }
+                }
+                if let Some(vol_pop) = volume_popover_ref.borrow().as_ref() {
+                    if vol_pop.is_visible() { is_over_ui = true; }
                 }
 
                 // If delay seconds passed AND mouse is NOT over UI, hide UI and cursor
@@ -6324,7 +6364,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         window.set_content(Some(&main_overlay));
 
-        css_provider.load_from_string(&generate_css(config.borrow().bar_opacity, config.borrow().edge_to_edge_bars));
+        css_provider.load_from_string(&generate_css(config.borrow().bar_opacity, config.borrow().edge_to_edge_bars, config.borrow().popover_opacity));
 
         gtk::style_context_add_provider_for_display(
             &gtk::prelude::WidgetExt::display(&window),
