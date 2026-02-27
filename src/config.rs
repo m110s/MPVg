@@ -103,6 +103,10 @@ pub struct Config {
     pub auto_resize_window: bool,  // Resize window when loading new video
     #[serde(default = "default_window_scale")]
     pub window_scale: i32,  // Window size as % of monitor resolution (40-100)
+    #[serde(default = "default_bar_opacity")]
+    pub bar_opacity: i32,  // Floating bars opacity 30-100% (step 10)
+    #[serde(default)]
+    pub edge_to_edge_bars: bool,  // Full transparency: edge-to-edge bars with gradient shadow
 
     // Recent files
     #[serde(default)]
@@ -128,6 +132,7 @@ fn default_sub_border_style() -> String { "outline-and-shadow".into() }
 fn default_ui_auto_hide_delay() -> f64 { 3.0 }
 fn default_repeat_mode() -> String { "stop".into() }
 fn default_window_scale() -> i32 { 80 }
+fn default_bar_opacity() -> i32 { 80 }
 
 impl Default for Config {
     fn default() -> Self {
@@ -154,6 +159,8 @@ impl Default for Config {
             repeat_mode: default_repeat_mode(),
             auto_resize_window: true,
             window_scale: default_window_scale(),
+            bar_opacity: default_bar_opacity(),
+            edge_to_edge_bars: false,
             recent_files: Vec::new(),
             bookmark_folders: Vec::new(),
         }

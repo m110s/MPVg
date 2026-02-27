@@ -1,5 +1,5 @@
 // window_adapted.rs - Original window.rs using PlayerWrapper (MpvWrapper engine)
-use crate::styles::MAIN_CSS;
+use crate::styles::generate_css;
 use crate::dlna::{DlnaClient, DlnaItem, DlnaServer};
 use crate::config::Config;
 use gtk::prelude::*;
@@ -1634,7 +1634,7 @@ pub fn run() -> gtk::glib::ExitCode {
         open_popover.set_position(gtk::PositionType::Bottom);
         open_popover.set_has_arrow(true);
         open_popover.set_autohide(false);
-        open_popover.set_offset(200, 0);
+        open_popover.set_offset(205, 0);
 
         let open_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         open_main_box.set_size_request(450, -1);
@@ -2839,7 +2839,7 @@ pub fn run() -> gtk::glib::ExitCode {
         dlna_popover.set_position(gtk::PositionType::Bottom);
         dlna_popover.set_has_arrow(true);
         dlna_popover.set_autohide(false);
-        dlna_popover.set_offset(117, 0); // Adjusted for 450px width
+        dlna_popover.set_offset(122, 0); // Adjusted for 450px width
 
         // Return focus to window when DLNA popover closes
         dlna_popover.connect_closed({
@@ -2908,7 +2908,7 @@ pub fn run() -> gtk::glib::ExitCode {
         recent_popover.set_position(gtk::PositionType::Bottom);
         recent_popover.set_has_arrow(true);
         recent_popover.set_autohide(false);
-        recent_popover.set_offset(47, 0); // 20px less = shifted left
+        recent_popover.set_offset(52, 0);
         recent_button.set_popover(Some(&recent_popover));
 
         let recent_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -3666,6 +3666,9 @@ pub fn run() -> gtk::glib::ExitCode {
         menu_sep1.set_margin_bottom(2);
         menu_box.append(&menu_sep1);
 
+        // CSS provider (shared for live opacity updates from Preferences)
+        let css_provider = gtk::CssProvider::new();
+
         // Preferences button
         let preferences_btn = gtk::Button::new();
         preferences_btn.set_label("Preferences");
@@ -3675,6 +3678,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let menu_popover = menu_popover.clone();
             let config = config.clone();
             let player = player.clone();
+            let css_provider = css_provider.clone();
             move |_| {
                 menu_popover.popdown();
 
@@ -3807,6 +3811,60 @@ pub fn run() -> gtk::glib::ExitCode {
                     }
                 });
                 interface_group.add(&auto_hide_row);
+
+                // Bar opacity
+                let bar_opacity_row = adw::SpinRow::builder()
+                    .title("Floating bars opacity")
+                    .subtitle("Transparency of header bar and controls toolbar")
+                    .adjustment(&gtk::Adjustment::new(
+                        config.borrow().bar_opacity as f64,  // current value
+                        30.0,   // min
+                        100.0,  // max
+                        10.0,   // step increment
+                        10.0,   // page increment
+                        0.0,    // page size
+                    ))
+                    .digits(0)
+                    .build();
+                bar_opacity_row.set_tooltip_text(Some("Controls the background opacity of the floating header bar\nand bottom controls toolbar. Lower values make the bars\nmore transparent, showing more of the video behind them.\nRange: 30-100%. Disabled when edge-to-edge mode is active."));
+
+                bar_opacity_row.connect_value_notify({
+                    let config = config.clone();
+                    let css_provider = css_provider.clone();
+                    move |row| {
+                        let value = row.value() as i32;
+                        config.borrow_mut().bar_opacity = value;
+                        if let Err(e) = config.borrow().save() {
+                            eprintln!("Failed to save config: {}", e);
+                        }
+                        css_provider.load_from_string(&generate_css(value, config.borrow().edge_to_edge_bars));
+                    }
+                });
+                interface_group.add(&bar_opacity_row);
+
+                // Edge-to-edge bars (full transparency with gradient shadow)
+                let edge_row = adw::SwitchRow::new();
+                edge_row.set_title("Edge-to-edge bars");
+                edge_row.set_subtitle("Bars stretch to window edges with gradient shadow");
+                edge_row.set_tooltip_text(Some("When enabled, the header and controls bars extend to\nthe window edges without background, using a gradient\nshadow for readability (like Cine player).\nThe opacity slider is ignored in this mode."));
+                edge_row.set_active(config.borrow().edge_to_edge_bars);
+
+                edge_row.connect_active_notify({
+                    let config = config.clone();
+                    let css_provider = css_provider.clone();
+                    let bar_opacity_row = bar_opacity_row.clone();
+                    move |row| {
+                        let active = row.is_active();
+                        config.borrow_mut().edge_to_edge_bars = active;
+                        if let Err(e) = config.borrow().save() {
+                            eprintln!("Failed to save config: {}", e);
+                        }
+                        bar_opacity_row.set_sensitive(!active);
+                        css_provider.load_from_string(&generate_css(config.borrow().bar_opacity, active));
+                    }
+                });
+                bar_opacity_row.set_sensitive(!config.borrow().edge_to_edge_bars);
+                interface_group.add(&edge_row);
 
                 general_page.add(&interface_group);
 
@@ -6266,12 +6324,11 @@ pub fn run() -> gtk::glib::ExitCode {
 
         window.set_content(Some(&main_overlay));
 
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(MAIN_CSS);
+        css_provider.load_from_string(&generate_css(config.borrow().bar_opacity, config.borrow().edge_to_edge_bars));
 
         gtk::style_context_add_provider_for_display(
             &gtk::prelude::WidgetExt::display(&window),
-            &provider,
+            &css_provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
 
