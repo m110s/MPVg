@@ -1219,7 +1219,12 @@ pub fn run() -> gtk::glib::ExitCode {
                     // Double click detected
                     if window.is_fullscreen() {
                         window.unfullscreen();
+                        let w = window.clone();
+                        glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+                            w.set_resizable(false);
+                        });
                     } else {
+                        window.set_resizable(true);
                         window.fullscreen();
                     }
                     gesture.set_state(gtk::EventSequenceState::Claimed);
@@ -4953,7 +4958,12 @@ pub fn run() -> gtk::glib::ExitCode {
             move |_| {
                 if window.is_fullscreen() {
                     window.unfullscreen();
+                    let w = window.clone();
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+                        w.set_resizable(false);
+                    });
                 } else {
+                    window.set_resizable(true);
                     window.fullscreen();
                 }
             }
@@ -6179,7 +6189,12 @@ pub fn run() -> gtk::glib::ExitCode {
                 if keyval == gtk::gdk::Key::f || keyval == gtk::gdk::Key::F {
                     if window.is_fullscreen() {
                         window.unfullscreen();
+                        let w = window.clone();
+                        glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+                            w.set_resizable(false);
+                        });
                     } else {
+                        window.set_resizable(true);
                         window.fullscreen();
                     }
                     handled = true;
@@ -6254,6 +6269,10 @@ pub fn run() -> gtk::glib::ExitCode {
                     // Otherwise, if in fullscreen, exit fullscreen
                     else if window.is_fullscreen() {
                         window.unfullscreen();
+                        let w = window.clone();
+                        glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+                            w.set_resizable(false);
+                        });
                         handled = true;
                     }
                 }
