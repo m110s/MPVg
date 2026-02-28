@@ -3588,7 +3588,7 @@ pub fn run() -> gtk::glib::ExitCode {
         header_bar.pack_start(&recent_button);
 
         let menu_button = gtk::MenuButton::new();
-        menu_button.set_icon_name("open-menu-symbolic");
+        menu_button.set_icon_name("mpvg-open-menu-symbolic");
         menu_button.set_tooltip_text(Some("Main menu"));
 
         // Create hamburger menu popover
@@ -5587,6 +5587,15 @@ pub fn run() -> gtk::glib::ExitCode {
         // Volume control - use VolumeButton which has proper icon thresholds
         #[allow(deprecated)]
         let volume_btn = gtk::VolumeButton::new();
+
+        // Custom embedded volume icons
+        // ScaleButton icon order: [0]=min value, [1]=max value, [2..]=intermediate
+        volume_btn.set_icons(&[
+            "mpvg-volume-muted-symbolic",   // 0% (min)
+            "mpvg-volume-high-symbolic",    // 100% (max)
+            "mpvg-volume-low-symbolic",     // ~1-50% (intermediate)
+            "mpvg-volume-medium-symbolic",  // ~51-99% (intermediate)
+        ]);
 
         // Create adjustment for 0-100 range
         let adjustment = gtk::Adjustment::new(100.0, 0.0, 100.0, 2.0, 10.0, 0.0);

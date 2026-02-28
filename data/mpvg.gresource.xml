@@ -11,5 +11,10 @@
     <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-seek-forward-symbolic.svg">icons/scalable/actions/mpvg-seek-forward-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-fullscreen-symbolic.svg">icons/scalable/actions/mpvg-fullscreen-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-fullscreen-exit-symbolic.svg">icons/scalable/actions/mpvg-fullscreen-exit-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-volume-muted-symbolic.svg">icons/scalable/actions/mpvg-volume-muted-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-volume-low-symbolic.svg">icons/scalable/actions/mpvg-volume-low-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-volume-medium-symbolic.svg">icons/scalable/actions/mpvg-volume-medium-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-volume-high-symbolic.svg">icons/scalable/actions/mpvg-volume-high-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-open-menu-symbolic.svg">icons/scalable/actions/mpvg-open-menu-symbolic.svg</file>
   </gresource>
 </gresources>
