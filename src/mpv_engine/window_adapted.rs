@@ -3645,6 +3645,14 @@ pub fn run() -> gtk::glib::ExitCode {
                 display.add(adw::ShortcutsItem::new("Close popover / Exit fullscreen", "Escape"));
                 shortcuts_dialog.add(display);
 
+                // Allow resize for dialog overlay
+                window.set_resizable(true);
+                shortcuts_dialog.connect_closed({
+                    let window = window.clone();
+                    move |_| {
+                        window.set_resizable(false);
+                    }
+                });
                 shortcuts_dialog.present(Some(&window));
             }
         });
@@ -4861,6 +4869,14 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 prefs.add(&bookmarks_page);
 
+                // Allow resize for dialog overlay
+                window.set_resizable(true);
+                prefs.connect_closed({
+                    let window = window.clone();
+                    move |_| {
+                        window.set_resizable(false);
+                    }
+                });
                 prefs.present(Some(&window));
             }
         });
@@ -4887,6 +4903,14 @@ pub fn run() -> gtk::glib::ExitCode {
                 about.set_issue_url("https://github.com/yourusername/mpvg/issues");
                 about.set_license_type(gtk::License::Gpl30);
 
+                // Allow resize for dialog overlay
+                window.set_resizable(true);
+                about.connect_closed({
+                    let window = window.clone();
+                    move |_| {
+                        window.set_resizable(false);
+                    }
+                });
                 about.present(Some(&window));
             }
         });
