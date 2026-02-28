@@ -429,23 +429,15 @@ pub fn run() -> gtk::glib::ExitCode {
                     let max_width = (geometry.width() as f64 * window_scale) as i32;
                     let max_height = (geometry.height() as f64 * window_scale) as i32;
 
-                    let mut target_width = video_width;
-                    let mut target_height = video_height;
-
-                    // Scale down if larger than max size
-                    if target_width > max_width || target_height > max_height {
-                        let scale = (max_width as f64 / target_width as f64)
-                            .min(max_height as f64 / target_height as f64);
-                        target_width = (target_width as f64 * scale) as i32;
-                        target_height = (target_height as f64 * scale) as i32;
-
-                        println!("Initial window size (limited to {}% of monitor {}x{}): video {}x{} -> window {}x{}",
-                                 (window_scale * 100.0) as i32,
-                                 geometry.width(), geometry.height(),
-                                 video_width, video_height, target_width, target_height);
-                    } else {
-                        println!("Initial window size set to video resolution: {}x{}", target_width, target_height);
-                    }
+                    // Scale video to fill window_scale % of monitor (both up and down)
+                    let scale = (max_width as f64 / video_width as f64)
+                        .min(max_height as f64 / video_height as f64);
+                    let target_width = (video_width as f64 * scale) as i32;
+                    let target_height = (video_height as f64 * scale) as i32;
+                    println!("Initial window scaled to {}% of monitor {}x{}: video {}x{} -> window {}x{}",
+                             (window_scale * 100.0) as i32,
+                             geometry.width(), geometry.height(),
+                             video_width, video_height, target_width, target_height);
 
                     (target_width, target_height)
                 } else {
@@ -528,20 +520,19 @@ pub fn run() -> gtk::glib::ExitCode {
                                 let geometry = monitor.geometry();
                                 let max_width = (geometry.width() as f64 * window_scale) as i32;
                                 let max_height = (geometry.height() as f64 * window_scale) as i32;
-                                let mut target_width = video_width as i32;
-                                let mut target_height = video_height as i32;
-                                if target_width > max_width || target_height > max_height {
-                                    let scale = (max_width as f64 / target_width as f64)
-                                        .min(max_height as f64 / target_height as f64);
-                                    target_width = (target_width as f64 * scale) as i32;
-                                    target_height = (target_height as f64 * scale) as i32;
-                                    println!("Window resized (limited to {}% of monitor {}x{}): video {}x{} -> window {}x{}",
-                                             (window_scale * 100.0) as i32,
-                                             geometry.width(), geometry.height(),
-                                             video_width, video_height, target_width, target_height);
-                                } else {
-                                    println!("Window sized to video resolution: {}x{}", target_width, target_height);
-                                }
+                                // Scale video to fill window_scale % of monitor (both up and down)
+                                let scale = (max_width as f64 / video_width as f64)
+                                    .min(max_height as f64 / video_height as f64);
+                                let target_width = (video_width as f64 * scale) as i32;
+                                let target_height = (video_height as f64 * scale) as i32;
+                                println!("Window scaled to {}% of monitor {}x{}: video {}x{} -> window {}x{}",
+                                         (window_scale * 100.0) as i32,
+                                         geometry.width(), geometry.height(),
+                                         video_width, video_height, target_width, target_height);
+                                // Force resize on Wayland: set_resizable(false) forces compositor
+                                // to use our size. Stays false — compositor caches user-resize
+                                // and reverts on set_resizable(true).
+                                window.set_resizable(false);
                                 window.set_default_size(target_width, target_height);
                             }
                         }
@@ -581,18 +572,15 @@ pub fn run() -> gtk::glib::ExitCode {
                                             let max_height = (geometry.height() as f64 * window_scale) as i32;
                                             let mut target_width = w as i32;
                                             let mut target_height = h as i32;
-                                            if target_width > max_width || target_height > max_height {
-                                                let scale = (max_width as f64 / target_width as f64)
-                                                    .min(max_height as f64 / target_height as f64);
-                                                target_width = (target_width as f64 * scale) as i32;
-                                                target_height = (target_height as f64 * scale) as i32;
-                                                println!("Window resized (limited to {}% of monitor {}x{}): video {}x{} -> window {}x{}",
-                                                         (window_scale * 100.0) as i32,
-                                                         geometry.width(), geometry.height(),
-                                                         w, h, target_width, target_height);
-                                            } else {
-                                                println!("Window sized to video resolution: {}x{}", target_width, target_height);
-                                            }
+                                            let scale = (max_width as f64 / target_width as f64)
+                                                .min(max_height as f64 / target_height as f64);
+                                            target_width = (target_width as f64 * scale) as i32;
+                                            target_height = (target_height as f64 * scale) as i32;
+                                            println!("Window scaled to {}% of monitor {}x{}: video {}x{} -> window {}x{}",
+                                                     (window_scale * 100.0) as i32,
+                                                     geometry.width(), geometry.height(),
+                                                     w, h, target_width, target_height);
+                                            window.set_resizable(false);
                                             window.set_default_size(target_width, target_height);
                                         }
                                     }
@@ -616,14 +604,11 @@ pub fn run() -> gtk::glib::ExitCode {
                                         let geometry = monitor.geometry();
                                         let max_width = (geometry.width() as f64 * window_scale) as i32;
                                         let max_height = (geometry.height() as f64 * window_scale) as i32;
-                                        let mut target_width = w as i32;
-                                        let mut target_height = h as i32;
-                                        if target_width > max_width || target_height > max_height {
-                                            let scale = (max_width as f64 / target_width as f64)
-                                                .min(max_height as f64 / target_height as f64);
-                                            target_width = (target_width as f64 * scale) as i32;
-                                            target_height = (target_height as f64 * scale) as i32;
-                                        }
+                                        let scale = (max_width as f64 / w as f64)
+                                            .min(max_height as f64 / h as f64);
+                                        let target_width = (w as f64 * scale) as i32;
+                                        let target_height = (h as f64 * scale) as i32;
+                                        window.set_resizable(false);
                                         window.set_default_size(target_width, target_height);
                                     }
                                 }
