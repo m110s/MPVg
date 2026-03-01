@@ -4057,20 +4057,24 @@ pub fn run() -> gtk::glib::ExitCode {
                 video_group.set_description(Some("Hardware acceleration and video playback settings"));
 
                 // Hardware Decoding (hwdec)
-                let hwdec_values = ["vulkan-copy", "auto-copy", "vulkan", "vaapi", "vaapi-copy", "auto", "auto-safe", "no"];
-                let hwdec_labels = ["Vulkan (copy)", "Auto (copy)", "Vulkan (requires vo=gpu-next)", "VAAPI", "VAAPI (copy)", "Auto", "Auto (safe)", "Off"];
-                let hwdec_disabled: [bool; 8] = [false, false, true, false, false, false, false, false]; // vulkan disabled
+                let hwdec_values = ["auto", "vaapi", "vaapi-copy", "nvdec", "nvdec-copy", "cuda-copy", "vulkan-copy", "vulkan", "no"];
+                let hwdec_labels = ["Auto", "VAAPI (AMD/Intel)", "VAAPI (copy)", "NVDEC (NVIDIA)", "NVDEC (copy)", "CUDA (copy)", "Vulkan (copy)", "Vulkan (requires vo=gpu-next)", "Off"];
+                let hwdec_disabled: [bool; 9] = [false, false, false, false, false, false, false, true, false]; // vulkan disabled
                 let hwdec_model = gtk::StringList::new(&hwdec_labels);
                 let hwdec_row = adw::ComboRow::new();
                 hwdec_row.set_title("Hardware Decoding");
                 hwdec_row.set_subtitle("GPU-accelerated video decoding (hwdec)");
                 hwdec_row.set_tooltip_text(Some("Hardware Decoding (hwdec)\n\n\
-                    • VAAPI — best compatibility, AV1 HW support\n\
-                    • VAAPI (copy) — copy-back to RAM\n\
-                    • Vulkan (copy) — Vulkan with copy-back\n\
-                    • Auto (copy) — auto-detect with copy-back\n\
-                    • Auto — auto-detect best method\n\
-                    • Auto (safe) — conservative auto-detect\n\
+                    • Auto — auto-detect (requires restart to apply)\n\n\
+                    AMD / Intel:\n\
+                    • VAAPI — best for AMD/Intel, AV1 HW support\n\
+                    • VAAPI (copy) — VAAPI with copy-back to RAM\n\
+                    NVIDIA:\n\
+                    • NVDEC — NVIDIA hardware decoding (recommended)\n\
+                    • NVDEC (copy) — NVDEC with copy-back to RAM\n\
+                    • CUDA (copy) — CUDA decoding with copy-back\n\
+                    General:\n\
+                    • Vulkan (copy) — Vulkan with copy-back to RAM\n\
                     • Off — software decoding only"));
                 hwdec_row.set_model(Some(&hwdec_model));
                 let current_hwdec = config.borrow().hwdec.clone();
