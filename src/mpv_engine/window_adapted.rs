@@ -93,9 +93,7 @@ fn calc_popover_offset(button: &impl gtk::prelude::WidgetExt, popover: &gtk::Pop
     // Without offset, popover left edge = btn_x + btn_w/2 - popover_w/2
     // We want left edge at `margin` px from window left
     // offset = margin - btn_x - btn_w/2 + popover_w/2
-    let offset = margin - btn_x - btn_w / 2 + popover_w / 2;
-    eprintln!("POPOVER DEBUG: popover_w={}, btn_w={}, btn_x={}, offset={}", popover_w, btn_w, btn_x, offset);
-    offset
+    margin - btn_x - btn_w / 2 + popover_w / 2
 }
 
 /// Wrap content_box in ScrolledWindow if it has many children, or set directly on popover
@@ -2919,6 +2917,7 @@ pub fn run() -> gtk::glib::ExitCode {
         dlna_button.add_controller(dlna_click);
 
         header_bar.pack_start(&dlna_button);
+        dlna_button.set_visible(config.borrow().show_dlna_button);
 
         // ==================== RECENT FILES BUTTON ====================
         let recent_button = gtk::MenuButton::new();
@@ -2996,11 +2995,8 @@ pub fn run() -> gtk::glib::ExitCode {
             let config = config.clone();
             let recent_button = recent_button.clone();
             move |popover| {
-                let t0 = std::time::Instant::now();
                 let offset = calc_popover_offset(&recent_button, popover, 20);
                 popover.set_offset(offset, 0);
-                eprintln!("RECENT: offset calc took {:?}", t0.elapsed());
-                let t1 = std::time::Instant::now();
                 // Clear listbox
                 while let Some(child) = recent_listbox.first_child() {
                     recent_listbox.remove(&child);
@@ -3235,8 +3231,6 @@ pub fn run() -> gtk::glib::ExitCode {
                         recent_listbox.append(&row);
                     }
                 }
-
-                eprintln!("RECENT: list populate took {:?}", t1.elapsed());
             }
         });
 
@@ -3655,6 +3649,7 @@ pub fn run() -> gtk::glib::ExitCode {
         recent_button.add_controller(recent_click);
 
         header_bar.pack_start(&recent_button);
+        recent_button.set_visible(config.borrow().show_recent_button);
 
         let menu_button = gtk::MenuButton::new();
         menu_button.set_icon_name("mpvg-open-menu-symbolic");
@@ -3714,7 +3709,9 @@ pub fn run() -> gtk::glib::ExitCode {
                 shortcuts_dialog.connect_closed({
                     let window = window.clone();
                     move |_| {
-                        window.set_resizable(false);
+                        if !window.is_fullscreen() {
+                            window.set_resizable(false);
+                        }
                     }
                 });
                 shortcuts_dialog.present(Some(&window));
@@ -3845,6 +3842,46 @@ pub fn run() -> gtk::glib::ExitCode {
                     }
                 });
                 interface_group.add(&draggable_row);
+
+                // Show DLNA button
+                let show_dlna_row = adw::SwitchRow::new();
+                show_dlna_row.set_title("Show DLNA button");
+                show_dlna_row.set_subtitle("Browse DLNA/UPnP media servers");
+                show_dlna_row.set_active(config.borrow().show_dlna_button);
+
+                show_dlna_row.connect_active_notify({
+                    let config = config.clone();
+                    let dlna_button = dlna_button.clone();
+                    move |row| {
+                        let active = row.is_active();
+                        dlna_button.set_visible(active);
+                        config.borrow_mut().show_dlna_button = active;
+                        if let Err(e) = config.borrow().save() {
+                            eprintln!("Failed to save config: {}", e);
+                        }
+                    }
+                });
+                interface_group.add(&show_dlna_row);
+
+                // Show Recent button
+                let show_recent_row = adw::SwitchRow::new();
+                show_recent_row.set_title("Show Recent button");
+                show_recent_row.set_subtitle("Quick access to recently played files");
+                show_recent_row.set_active(config.borrow().show_recent_button);
+
+                show_recent_row.connect_active_notify({
+                    let config = config.clone();
+                    let recent_button = recent_button.clone();
+                    move |row| {
+                        let active = row.is_active();
+                        recent_button.set_visible(active);
+                        config.borrow_mut().show_recent_button = active;
+                        if let Err(e) = config.borrow().save() {
+                            eprintln!("Failed to save config: {}", e);
+                        }
+                    }
+                });
+                interface_group.add(&show_recent_row);
 
                 // UI Auto-hide delay
                 let auto_hide_row = adw::SpinRow::builder()
@@ -4938,7 +4975,9 @@ pub fn run() -> gtk::glib::ExitCode {
                 prefs.connect_closed({
                     let window = window.clone();
                     move |_| {
-                        window.set_resizable(false);
+                        if !window.is_fullscreen() {
+                            window.set_resizable(false);
+                        }
                     }
                 });
                 prefs.present(Some(&window));
@@ -4972,7 +5011,9 @@ pub fn run() -> gtk::glib::ExitCode {
                 about.connect_closed({
                     let window = window.clone();
                     move |_| {
-                        window.set_resizable(false);
+                        if !window.is_fullscreen() {
+                            window.set_resizable(false);
+                        }
                     }
                 });
                 about.present(Some(&window));

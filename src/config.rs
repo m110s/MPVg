@@ -109,6 +109,10 @@ pub struct Config {
     pub edge_to_edge_bars: bool,  // Full transparency: edge-to-edge bars with gradient shadow
     #[serde(default = "default_popover_opacity")]
     pub popover_opacity: i32,  // Popover background opacity 30-100% (step 10)
+    #[serde(default = "default_true")]
+    pub show_dlna_button: bool,  // Show DLNA button in header bar
+    #[serde(default = "default_true")]
+    pub show_recent_button: bool,  // Show Recent button in header bar
 
     // Recent files
     #[serde(default)]
@@ -165,6 +169,8 @@ impl Default for Config {
             bar_opacity: default_bar_opacity(),
             edge_to_edge_bars: false,
             popover_opacity: default_popover_opacity(),
+            show_dlna_button: true,
+            show_recent_button: true,
             recent_files: Vec::new(),
             bookmark_folders: Vec::new(),
         }
