@@ -71,6 +71,33 @@ fn find_next_video_in_folder(current: &std::path::Path) -> Option<String> {
     }
 }
 
+/// Calculate popover x-offset so its left edge is `margin` px from the window's left edge.
+/// GTK centers the popover on the parent button; this computes how far to shift it.
+fn calc_popover_offset(button: &impl gtk::prelude::WidgetExt, popover: &gtk::Popover, margin: i32) -> i32 {
+    let popover_w = popover.width();
+    // If popover hasn't been allocated yet, use preferred width
+    let popover_w = if popover_w > 1 { popover_w } else {
+        let (_, natural) = popover.preferred_size();
+        natural.width()
+    };
+    let btn_w = button.width();
+    // button position relative to its toplevel window
+    let btn_x = if let Some(point) = button.compute_point(
+        &button.root().unwrap().upcast::<gtk::Widget>(),
+        &gtk::graphene::Point::new(0.0, 0.0),
+    ) {
+        point.x() as i32
+    } else {
+        0
+    };
+    // Without offset, popover left edge = btn_x + btn_w/2 - popover_w/2
+    // We want left edge at `margin` px from window left
+    // offset = margin - btn_x - btn_w/2 + popover_w/2
+    let offset = margin - btn_x - btn_w / 2 + popover_w / 2;
+    eprintln!("POPOVER DEBUG: popover_w={}, btn_w={}, btn_x={}, offset={}", popover_w, btn_w, btn_x, offset);
+    offset
+}
+
 /// Wrap content_box in ScrolledWindow if it has many children, or set directly on popover
 fn wrap_popover_content(popover: &gtk::Popover, content_box: &gtk::Box, max_height: i32) {
     let mut count = 0;
@@ -1624,7 +1651,7 @@ pub fn run() -> gtk::glib::ExitCode {
         open_popover.set_position(gtk::PositionType::Bottom);
         open_popover.set_has_arrow(true);
         open_popover.set_autohide(false);
-        open_popover.set_offset(200, 0);
+
 
         let open_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         open_main_box.set_size_request(450, -1);
@@ -1830,7 +1857,6 @@ pub fn run() -> gtk::glib::ExitCode {
         let open_scroll = gtk::ScrolledWindow::new();
         open_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         open_scroll.set_min_content_width(450);
-        open_scroll.set_max_content_width(450);
         open_scroll.set_min_content_height(100);
         open_scroll.set_max_content_height(415);
         open_scroll.set_propagate_natural_height(true);
@@ -2235,7 +2261,10 @@ pub fn run() -> gtk::glib::ExitCode {
         open_popover.connect_show({
             let populate_open_bookmarks = populate_open_bookmarks.clone();
             let open_search_entry = open_search_entry.clone();
-            move |_| {
+            let open_button = open_button.clone();
+            move |popover| {
+                let offset = calc_popover_offset(&open_button, popover, 20);
+                popover.set_offset(offset, 0);
                 open_search_entry.set_text("");
                 populate_open_bookmarks();
             }
@@ -2431,7 +2460,6 @@ pub fn run() -> gtk::glib::ExitCode {
         // ScrolledWindow for list - fixed width, flexible height
         let scrolled = gtk::ScrolledWindow::new();
         scrolled.set_min_content_width(450);
-        scrolled.set_max_content_width(450);
         scrolled.set_min_content_height(100);
         scrolled.set_max_content_height(415);
         scrolled.set_propagate_natural_height(true);
@@ -2740,8 +2768,11 @@ pub fn run() -> gtk::glib::ExitCode {
             let volume_popover_ref = volume_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let open_popover_ref = open_popover_ref.clone();
+            let dlna_button = dlna_button.clone();
 
-            move |_| {
+            move |popover| {
+                let offset = calc_popover_offset(&dlna_button, popover, 20);
+                popover.set_offset(offset, 0);
                 // Close other popovers
                 if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
                     if sub_pop.is_visible() { sub_pop.popdown(); }
@@ -2829,7 +2860,7 @@ pub fn run() -> gtk::glib::ExitCode {
         dlna_popover.set_position(gtk::PositionType::Bottom);
         dlna_popover.set_has_arrow(true);
         dlna_popover.set_autohide(false);
-        dlna_popover.set_offset(117, 0); // Adjusted for 450px width
+        // Offset calculated dynamically in connect_show
 
         // Return focus to window when DLNA popover closes
         dlna_popover.connect_closed({
@@ -2898,7 +2929,7 @@ pub fn run() -> gtk::glib::ExitCode {
         recent_popover.set_position(gtk::PositionType::Bottom);
         recent_popover.set_has_arrow(true);
         recent_popover.set_autohide(false);
-        recent_popover.set_offset(47, 0);
+        // Offset calculated dynamically in connect_show
         recent_button.set_popover(Some(&recent_popover));
 
         let recent_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -2936,7 +2967,6 @@ pub fn run() -> gtk::glib::ExitCode {
         // Scrolled window with listbox
         let recent_scroll = gtk::ScrolledWindow::new();
         recent_scroll.set_min_content_width(450);
-        recent_scroll.set_max_content_width(450);
         recent_scroll.set_min_content_height(100);
         recent_scroll.set_max_content_height(415);
         recent_scroll.set_propagate_natural_height(true);  // CRITICAL - like DLNA popover
@@ -2964,7 +2994,13 @@ pub fn run() -> gtk::glib::ExitCode {
         recent_popover.connect_show({
             let recent_listbox = recent_listbox.clone();
             let config = config.clone();
-            move |_| {
+            let recent_button = recent_button.clone();
+            move |popover| {
+                let t0 = std::time::Instant::now();
+                let offset = calc_popover_offset(&recent_button, popover, 20);
+                popover.set_offset(offset, 0);
+                eprintln!("RECENT: offset calc took {:?}", t0.elapsed());
+                let t1 = std::time::Instant::now();
                 // Clear listbox
                 while let Some(child) = recent_listbox.first_child() {
                     recent_listbox.remove(&child);
@@ -2993,17 +3029,25 @@ pub fn run() -> gtk::glib::ExitCode {
                         row_box.set_margin_top(8);
                         row_box.set_margin_bottom(8);
 
-                        // Icon - accent if file exists, dim warning if missing
-                        let icon = if std::path::Path::new(&recent_file.path).exists() {
-                            let img = gtk::Image::from_icon_name("video-x-generic-symbolic");
-                            img.add_css_class("accent");
-                            img
-                        } else {
-                            let img = gtk::Image::from_icon_name("dialog-warning-symbolic");
-                            img.add_css_class("dim-label");
-                            img
-                        };
+                        // Icon - start with accent, check existence async
+                        let icon = gtk::Image::from_icon_name("video-x-generic-symbolic");
+                        icon.add_css_class("accent");
                         row_box.append(&icon);
+
+                        // Check file existence on background thread, update icon on main thread
+                        let file_path = recent_file.path.clone();
+                        let icon_ref = icon.clone();
+                        glib::spawn_future_local(async move {
+                            let path = file_path.clone();
+                            let exists = gio::spawn_blocking(move || {
+                                std::path::Path::new(&path).exists()
+                            }).await.unwrap_or(true);
+                            if !exists {
+                                icon_ref.set_icon_name(Some("dialog-warning-symbolic"));
+                                icon_ref.remove_css_class("accent");
+                                icon_ref.add_css_class("dim-label");
+                            }
+                        });
 
                         // File info (filename + folder)
                         let info_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -3083,16 +3127,22 @@ pub fn run() -> gtk::glib::ExitCode {
                                                 row_box.set_margin_top(8);
                                                 row_box.set_margin_bottom(8);
 
-                                                let icon = if std::path::Path::new(&recent_file.path).exists() {
-                                                    let img = gtk::Image::from_icon_name("video-x-generic-symbolic");
-                                                    img.add_css_class("accent");
-                                                    img
-                                                } else {
-                                                    let img = gtk::Image::from_icon_name("dialog-warning-symbolic");
-                                                    img.add_css_class("dim-label");
-                                                    img
-                                                };
+                                                let icon = gtk::Image::from_icon_name("video-x-generic-symbolic");
+                                                icon.add_css_class("accent");
                                                 row_box.append(&icon);
+                                                let file_path = recent_file.path.clone();
+                                                let icon_ref = icon.clone();
+                                                glib::spawn_future_local(async move {
+                                                    let path = file_path.clone();
+                                                    let exists = gio::spawn_blocking(move || {
+                                                        std::path::Path::new(&path).exists()
+                                                    }).await.unwrap_or(true);
+                                                    if !exists {
+                                                        icon_ref.set_icon_name(Some("dialog-warning-symbolic"));
+                                                        icon_ref.remove_css_class("accent");
+                                                        icon_ref.add_css_class("dim-label");
+                                                    }
+                                                });
 
                                                 let info_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
                                                 info_box.set_hexpand(true);
@@ -3185,6 +3235,8 @@ pub fn run() -> gtk::glib::ExitCode {
                         recent_listbox.append(&row);
                     }
                 }
+
+                eprintln!("RECENT: list populate took {:?}", t1.elapsed());
             }
         });
 
@@ -3226,16 +3278,22 @@ pub fn run() -> gtk::glib::ExitCode {
                         row_box.set_margin_top(8);
                         row_box.set_margin_bottom(8);
 
-                        let icon = if std::path::Path::new(&recent_file.path).exists() {
-                            let img = gtk::Image::from_icon_name("video-x-generic-symbolic");
-                            img.add_css_class("accent");
-                            img
-                        } else {
-                            let img = gtk::Image::from_icon_name("dialog-warning-symbolic");
-                            img.add_css_class("dim-label");
-                            img
-                        };
+                        let icon = gtk::Image::from_icon_name("video-x-generic-symbolic");
+                        icon.add_css_class("accent");
                         row_box.append(&icon);
+                        let file_path = recent_file.path.clone();
+                        let icon_ref = icon.clone();
+                        glib::spawn_future_local(async move {
+                            let path = file_path.clone();
+                            let exists = gio::spawn_blocking(move || {
+                                std::path::Path::new(&path).exists()
+                            }).await.unwrap_or(true);
+                            if !exists {
+                                icon_ref.set_icon_name(Some("dialog-warning-symbolic"));
+                                icon_ref.remove_css_class("accent");
+                                icon_ref.add_css_class("dim-label");
+                            }
+                        });
 
                         let info_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
                         info_box.set_hexpand(true);
@@ -3304,16 +3362,22 @@ pub fn run() -> gtk::glib::ExitCode {
                                                 row_box.set_margin_top(8);
                                                 row_box.set_margin_bottom(8);
 
-                                                let icon = if std::path::Path::new(&recent_file.path).exists() {
-                                                    let img = gtk::Image::from_icon_name("video-x-generic-symbolic");
-                                                    img.add_css_class("accent");
-                                                    img
-                                                } else {
-                                                    let img = gtk::Image::from_icon_name("dialog-warning-symbolic");
-                                                    img.add_css_class("dim-label");
-                                                    img
-                                                };
+                                                let icon = gtk::Image::from_icon_name("video-x-generic-symbolic");
+                                                icon.add_css_class("accent");
                                                 row_box.append(&icon);
+                                                let file_path = recent_file.path.clone();
+                                                let icon_ref = icon.clone();
+                                                glib::spawn_future_local(async move {
+                                                    let path = file_path.clone();
+                                                    let exists = gio::spawn_blocking(move || {
+                                                        std::path::Path::new(&path).exists()
+                                                    }).await.unwrap_or(true);
+                                                    if !exists {
+                                                        icon_ref.set_icon_name(Some("dialog-warning-symbolic"));
+                                                        icon_ref.remove_css_class("accent");
+                                                        icon_ref.add_css_class("dim-label");
+                                                    }
+                                                });
 
                                                 let info_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
                                                 info_box.set_hexpand(true);
