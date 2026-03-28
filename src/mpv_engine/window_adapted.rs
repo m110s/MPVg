@@ -3087,134 +3087,23 @@ pub fn run() -> gtk::glib::ExitCode {
                                 config.borrow_mut().remove_recent_file(&path);
                                 let _ = config.borrow().save();
 
-                                // Refresh list
+                                // Remove just this row from the listbox
                                 if let Some(listbox) = find_parent_listbox(btn.upcast_ref::<gtk::Widget>()) {
-                                    if let Some(search_entry) = find_search_entry_in_popover(&listbox) {
-                                        let query = search_entry.text().to_string();
+                                    if let Some(row) = btn.ancestor(gtk::ListBoxRow::static_type()) {
+                                        let row = row.downcast_ref::<gtk::ListBoxRow>().unwrap();
+                                        listbox.remove(row);
+                                    }
 
-                                        // Clear listbox
-                                        while let Some(child) = listbox.first_child() {
-                                            listbox.remove(&child);
-                                        }
-
-                                        // Get recent files and filter
-                                        let recent_files = config.borrow().get_recent_files();
-                                        let filtered: Vec<_> = recent_files.iter()
-                                            .filter(|f| f.matches_search(&query))
-                                            .collect();
-
-                                        if filtered.is_empty() {
-                                            // Empty state
-                                            let empty_row = gtk::ListBoxRow::new();
-                                            empty_row.set_activatable(false);
-                                            let empty_label = gtk::Label::new(Some("No recent files"));
-                                            empty_label.add_css_class("dim-label");
-                                            empty_label.set_margin_top(20);
-                                            empty_label.set_margin_bottom(20);
-                                            empty_row.set_child(Some(&empty_label));
-                                            listbox.append(&empty_row);
-                                        } else {
-                                            // Recreate rows (inline logic duplicated from above)
-                                            for recent_file in filtered {
-                                                let row = gtk::ListBoxRow::new();
-                                                let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-                                                row_box.set_margin_start(12);
-                                                row_box.set_margin_end(12);
-                                                row_box.set_margin_top(8);
-                                                row_box.set_margin_bottom(8);
-
-                                                let icon = gtk::Image::from_icon_name("video-x-generic-symbolic");
-                                                icon.add_css_class("accent");
-                                                row_box.append(&icon);
-                                                let file_path = recent_file.path.clone();
-                                                let icon_ref = icon.clone();
-                                                glib::spawn_future_local(async move {
-                                                    let path = file_path.clone();
-                                                    let exists = gio::spawn_blocking(move || {
-                                                        std::path::Path::new(&path).exists()
-                                                    }).await.unwrap_or(true);
-                                                    if !exists {
-                                                        icon_ref.set_icon_name(Some("dialog-warning-symbolic"));
-                                                        icon_ref.remove_css_class("accent");
-                                                        icon_ref.add_css_class("dim-label");
-                                                    }
-                                                });
-
-                                                let info_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-                                                info_box.set_hexpand(true);
-
-                                                let filename_label = gtk::Label::new(Some(&recent_file.filename));
-                                                filename_label.add_css_class("heading");
-                                                filename_label.set_halign(gtk::Align::Start);
-                                                filename_label.set_xalign(0.0);
-                                                filename_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                                                filename_label.set_lines(1);
-                                                filename_label.set_max_width_chars(-1);
-                                                filename_label.set_wrap(false);
-                                                info_box.append(&filename_label);
-
-                                                let folder_label = gtk::Label::new(Some(&recent_file.folder));
-                                                folder_label.add_css_class("dim-label");
-                                                folder_label.set_halign(gtk::Align::Start);
-                                                folder_label.set_xalign(0.0);
-                                                folder_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-                                                folder_label.set_lines(1);
-                                                folder_label.set_max_width_chars(-1);
-                                                folder_label.set_wrap(false);
-                                                info_box.append(&folder_label);
-
-                                                row_box.append(&info_box);
-
-                                                let remove_btn = gtk::Button::new();
-                                                remove_btn.set_icon_name("user-trash-symbolic");
-                                                remove_btn.set_valign(gtk::Align::Center);
-                                                remove_btn.add_css_class("flat");
-
-                                                // Recursive handler (same logic)
-                                                let path_for_remove = recent_file.path.clone();
-                                                remove_btn.connect_clicked({
-                                                    let config = config.clone();
-                                                    let path = path_for_remove.clone();
-                                                    move |btn| {
-                                                        config.borrow_mut().remove_recent_file(&path);
-                                                        let _ = config.borrow().save();
-
-                                                        if let Some(listbox) = find_parent_listbox(btn.upcast_ref::<gtk::Widget>()) {
-                                                            if let Some(search_entry) = find_search_entry_in_popover(&listbox) {
-                                                                let query = search_entry.text().to_string();
-                                                                while let Some(child) = listbox.first_child() {
-                                                                    listbox.remove(&child);
-                                                                }
-                                                                let recent_files = config.borrow().get_recent_files();
-                                                                let filtered: Vec<_> = recent_files.iter()
-                                                                    .filter(|f| f.matches_search(&query))
-                                                                    .collect();
-                                                                if filtered.is_empty() {
-                                                                    let empty_row = gtk::ListBoxRow::new();
-                                                                    empty_row.set_activatable(false);
-                                                                    let empty_label = gtk::Label::new(Some("No recent files"));
-                                                                    empty_label.add_css_class("dim-label");
-                                                                    empty_label.set_margin_top(20);
-                                                                    empty_label.set_margin_bottom(20);
-                                                                    empty_row.set_child(Some(&empty_label));
-                                                                    listbox.append(&empty_row);
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                });
-
-                                                row_box.append(&remove_btn);
-                                                row.set_child(Some(&row_box));
-
-                                                // Store path in row data
-                                                unsafe {
-                                                    row.set_data("file_path", recent_file.path.clone());
-                                                }
-
-                                                listbox.append(&row);
-                                            }
-                                        }
+                                    // If listbox is now empty, show empty state
+                                    if listbox.first_child().is_none() {
+                                        let empty_row = gtk::ListBoxRow::new();
+                                        empty_row.set_activatable(false);
+                                        let empty_label = gtk::Label::new(Some("No recent files"));
+                                        empty_label.add_css_class("dim-label");
+                                        empty_label.set_margin_top(20);
+                                        empty_label.set_margin_bottom(20);
+                                        empty_row.set_child(Some(&empty_label));
+                                        listbox.append(&empty_row);
                                     }
                                 }
                             }
@@ -3328,89 +3217,20 @@ pub fn run() -> gtk::glib::ExitCode {
                                 let _ = config.borrow().save();
 
                                 if let Some(listbox) = find_parent_listbox(btn.upcast_ref::<gtk::Widget>()) {
-                                    if let Some(search_entry) = find_search_entry_in_popover(&listbox) {
-                                        let query = search_entry.text().to_string();
-                                        while let Some(child) = listbox.first_child() {
-                                            listbox.remove(&child);
-                                        }
-                                        let recent_files = config.borrow().get_recent_files();
-                                        let filtered: Vec<_> = recent_files.iter()
-                                            .filter(|f| f.matches_search(&query))
-                                            .collect();
-                                        if filtered.is_empty() {
-                                            let empty_row = gtk::ListBoxRow::new();
-                                            empty_row.set_activatable(false);
-                                            let empty_label = gtk::Label::new(Some("No recent files"));
-                                            empty_label.add_css_class("dim-label");
-                                            empty_label.set_margin_top(20);
-                                            empty_label.set_margin_bottom(20);
-                                            empty_row.set_child(Some(&empty_label));
-                                            listbox.append(&empty_row);
-                                        } else {
-                                            // Recreate filtered rows (inline)
-                                            for recent_file in filtered {
-                                                let row = gtk::ListBoxRow::new();
-                                                let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-                                                row_box.set_margin_start(12);
-                                                row_box.set_margin_end(12);
-                                                row_box.set_margin_top(8);
-                                                row_box.set_margin_bottom(8);
+                                    if let Some(row) = btn.ancestor(gtk::ListBoxRow::static_type()) {
+                                        let row = row.downcast_ref::<gtk::ListBoxRow>().unwrap();
+                                        listbox.remove(row);
+                                    }
 
-                                                let icon = gtk::Image::from_icon_name("video-x-generic-symbolic");
-                                                icon.add_css_class("accent");
-                                                row_box.append(&icon);
-                                                let file_path = recent_file.path.clone();
-                                                let icon_ref = icon.clone();
-                                                glib::spawn_future_local(async move {
-                                                    let path = file_path.clone();
-                                                    let exists = gio::spawn_blocking(move || {
-                                                        std::path::Path::new(&path).exists()
-                                                    }).await.unwrap_or(true);
-                                                    if !exists {
-                                                        icon_ref.set_icon_name(Some("dialog-warning-symbolic"));
-                                                        icon_ref.remove_css_class("accent");
-                                                        icon_ref.add_css_class("dim-label");
-                                                    }
-                                                });
-
-                                                let info_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-                                                info_box.set_hexpand(true);
-
-                                                let filename_label = gtk::Label::new(Some(&recent_file.filename));
-                                                filename_label.add_css_class("heading");
-                                                filename_label.set_halign(gtk::Align::Start);
-                                                filename_label.set_xalign(0.0);
-                                                filename_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                                                filename_label.set_lines(1);
-                                                filename_label.set_max_width_chars(-1);
-                                                filename_label.set_wrap(false);
-                                                info_box.append(&filename_label);
-
-                                                let folder_label = gtk::Label::new(Some(&recent_file.folder));
-                                                folder_label.add_css_class("dim-label");
-                                                folder_label.set_halign(gtk::Align::Start);
-                                                folder_label.set_xalign(0.0);
-                                                folder_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-                                                folder_label.set_lines(1);
-                                                folder_label.set_max_width_chars(-1);
-                                                folder_label.set_wrap(false);
-                                                info_box.append(&folder_label);
-
-                                                row_box.append(&info_box);
-
-                                                let remove_btn = gtk::Button::new();
-                                                remove_btn.set_icon_name("user-trash-symbolic");
-                                                remove_btn.set_valign(gtk::Align::Center);
-                                                remove_btn.add_css_class("flat");
-                                                row_box.append(&remove_btn);
-
-                                                row.set_child(Some(&row_box));
-                                                unsafe {
-                                                    row.set_data("file_path", recent_file.path.clone());
-                                                }
-                                                listbox.append(&row);
-                                            }
-                                        }
+                                    if listbox.first_child().is_none() {
+                                        let empty_row = gtk::ListBoxRow::new();
+                                        empty_row.set_activatable(false);
+                                        let empty_label = gtk::Label::new(Some("No recent files"));
+                                        empty_label.add_css_class("dim-label");
+                                        empty_label.set_margin_top(20);
+                                        empty_label.set_margin_bottom(20);
+                                        empty_row.set_child(Some(&empty_label));
+                                        listbox.append(&empty_row);
                                     }
                                 }
                             }
