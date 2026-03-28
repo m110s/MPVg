@@ -344,30 +344,27 @@ headerbar.osd windowcontrols button {{
     background: transparent;
     border: none;
     color: #ffffff;
-    border-radius: 50%;
-    min-width: 24px;
-    min-height: 24px;
-    padding: 0;
     outline: none;
     outline-style: none;
     outline-width: 0;
 }}
 
 headerbar.osd windowcontrols button:hover {{
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 50%;
-    min-width: 24px;
-    min-height: 24px;
-    padding: 0;
-    outline: none;
-    outline-style: none;
-    outline-width: 0;
+    background: transparent;
+}}
+
+headerbar.osd windowcontrols button:hover image {{
+    background: rgba(255, 255, 255, 0.15);
+    border-radius: 9999px;
 }}
 
 headerbar.osd windowcontrols button:focus {{
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 50%;
-    outline: none;
+    background: transparent;
+}}
+
+headerbar.osd windowcontrols button:focus image {{
+    background: rgba(255, 255, 255, 0.15);
+    border-radius: 9999px;
 }}
 
 /* Seek preview popover - hardcoded opacity, not affected by popover opacity setting */
