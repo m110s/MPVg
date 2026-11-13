@@ -71,31 +71,6 @@ fn find_next_video_in_folder(current: &std::path::Path) -> Option<String> {
     }
 }
 
-/// Calculate popover x-offset so its left edge is `margin` px from the window's left edge.
-/// GTK centers the popover on the parent button; this computes how far to shift it.
-fn calc_popover_offset(button: &impl gtk::prelude::WidgetExt, popover: &gtk::Popover, margin: i32) -> i32 {
-    let popover_w = popover.width();
-    // If popover hasn't been allocated yet, use preferred width
-    let popover_w = if popover_w > 1 { popover_w } else {
-        let (_, natural) = popover.preferred_size();
-        natural.width()
-    };
-    let btn_w = button.width();
-    // button position relative to its toplevel window
-    let btn_x = if let Some(point) = button.compute_point(
-        &button.root().unwrap().upcast::<gtk::Widget>(),
-        &gtk::graphene::Point::new(0.0, 0.0),
-    ) {
-        point.x() as i32
-    } else {
-        0
-    };
-    // Without offset, popover left edge = btn_x + btn_w/2 - popover_w/2
-    // We want left edge at `margin` px from window left
-    // offset = margin - btn_x - btn_w/2 + popover_w/2
-    margin - btn_x - btn_w / 2 + popover_w / 2
-}
-
 /// Wrap content_box in ScrolledWindow if it has many children, or set directly on popover
 fn wrap_popover_content(popover: &gtk::Popover, content_box: &gtk::Box, max_height: i32) {
     let mut count = 0;
@@ -1609,6 +1584,8 @@ pub fn run() -> gtk::glib::ExitCode {
         open_popover.set_position(gtk::PositionType::Bottom);
         open_popover.set_has_arrow(true);
         open_popover.set_autohide(false);
+        // Left edge of popover aligned with left edge of button (native GTK positioning)
+        open_popover.set_halign(gtk::Align::Start);
 
 
         let open_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -2219,10 +2196,7 @@ pub fn run() -> gtk::glib::ExitCode {
         open_popover.connect_show({
             let populate_open_bookmarks = populate_open_bookmarks.clone();
             let open_search_entry = open_search_entry.clone();
-            let open_button = open_button.clone();
-            move |popover| {
-                let offset = calc_popover_offset(&open_button, popover, 20);
-                popover.set_offset(offset, 0);
+            move |_| {
                 open_search_entry.set_text("");
                 populate_open_bookmarks();
             }
@@ -2726,11 +2700,8 @@ pub fn run() -> gtk::glib::ExitCode {
             let volume_popover_ref = volume_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let open_popover_ref = open_popover_ref.clone();
-            let dlna_button = dlna_button.clone();
 
-            move |popover| {
-                let offset = calc_popover_offset(&dlna_button, popover, 20);
-                popover.set_offset(offset, 0);
+            move |_| {
                 // Close other popovers
                 if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
                     if sub_pop.is_visible() { sub_pop.popdown(); }
@@ -2818,7 +2789,8 @@ pub fn run() -> gtk::glib::ExitCode {
         dlna_popover.set_position(gtk::PositionType::Bottom);
         dlna_popover.set_has_arrow(true);
         dlna_popover.set_autohide(false);
-        // Offset calculated dynamically in connect_show
+        // Left edge of popover aligned with left edge of button (native GTK positioning)
+        dlna_popover.set_halign(gtk::Align::Start);
 
         // Return focus to window when DLNA popover closes
         dlna_popover.connect_closed({
@@ -2888,7 +2860,8 @@ pub fn run() -> gtk::glib::ExitCode {
         recent_popover.set_position(gtk::PositionType::Bottom);
         recent_popover.set_has_arrow(true);
         recent_popover.set_autohide(false);
-        // Offset calculated dynamically in connect_show
+        // Left edge of popover aligned with left edge of button (native GTK positioning)
+        recent_popover.set_halign(gtk::Align::Start);
         recent_button.set_popover(Some(&recent_popover));
 
         let recent_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -2953,10 +2926,7 @@ pub fn run() -> gtk::glib::ExitCode {
         recent_popover.connect_show({
             let recent_listbox = recent_listbox.clone();
             let config = config.clone();
-            let recent_button = recent_button.clone();
-            move |popover| {
-                let offset = calc_popover_offset(&recent_button, popover, 20);
-                popover.set_offset(offset, 0);
+            move |_| {
                 // Clear listbox
                 while let Some(child) = recent_listbox.first_child() {
                     recent_listbox.remove(&child);
@@ -3439,6 +3409,8 @@ pub fn run() -> gtk::glib::ExitCode {
         let menu_popover = gtk::Popover::new();
         menu_popover.set_has_arrow(true);
         menu_popover.set_autohide(false);
+        // Right edge of popover aligned with right edge of button (mirrors left-side menus)
+        menu_popover.set_halign(gtk::Align::End);
         let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
         menu_box.set_margin_top(4);
         menu_box.set_margin_bottom(4);
