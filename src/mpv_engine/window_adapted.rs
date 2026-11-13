@@ -72,7 +72,7 @@ fn find_next_video_in_folder(current: &std::path::Path) -> Option<String> {
 }
 
 /// Header popovers (Open, DLNA) size to their content within this range.
-const POPOVER_MIN_WIDTH: i32 = 300;
+const POPOVER_MIN_WIDTH: i32 = 240;
 const POPOVER_MAX_WIDTH: i32 = 450;
 /// Max natural width of list item labels in chars (actual width is clamped by POPOVER_MAX_WIDTH).
 const POPOVER_LABEL_CHARS: i32 = 60;
@@ -1900,6 +1900,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     hbox.append(&icon);
 
                     let name_label = gtk::Label::new(Some(&folder_name));
+                    name_label.add_css_class("heading");
                     name_label.set_xalign(0.0);
                     name_label.set_hexpand(true);
                     name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -2007,6 +2008,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     hbox.append(&icon);
 
                     let name_label = gtk::Label::new(Some(name));
+                    name_label.add_css_class("heading");
                     name_label.set_xalign(0.0);
                     name_label.set_hexpand(true);
                     name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -2042,6 +2044,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     hbox.append(&icon);
 
                     let name_label = gtk::Label::new(Some(name));
+                    name_label.add_css_class("heading");
                     name_label.set_xalign(0.0);
                     name_label.set_hexpand(true);
                     name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -2319,13 +2322,32 @@ pub fn run() -> gtk::glib::ExitCode {
                 };
                 hbox.append(&icon_widget);
 
-                // Title (ellipsized to fit)
-                let name_label = gtk::Label::new(Some(&item.title));
+                // Title (ellipsized to fit). Search results come as "title\npath":
+                // title is shown bold (like Recent), path below it dimmed.
+                let (title, path) = match item.title.split_once('\n') {
+                    Some((t, p)) => (t, Some(p)),
+                    None => (item.title.as_str(), None),
+                };
+                let text_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                text_box.set_hexpand(true);
+                text_box.set_valign(gtk::Align::Center);
+
+                let name_label = gtk::Label::new(Some(title));
+                name_label.add_css_class("heading");
                 name_label.set_xalign(0.0);
-                name_label.set_hexpand(true);
                 name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 name_label.set_max_width_chars(POPOVER_LABEL_CHARS); // Natural width drives popover width (clamped by scroll max)
-                hbox.append(&name_label);
+                text_box.append(&name_label);
+
+                if let Some(path) = path {
+                    let path_label = gtk::Label::new(Some(path));
+                    path_label.add_css_class("dim-label");
+                    path_label.set_xalign(0.0);
+                    path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                    path_label.set_max_width_chars(POPOVER_LABEL_CHARS);
+                    text_box.append(&path_label);
+                }
+                hbox.append(&text_box);
 
                 // Arrow for folders only
                 if item.is_container {
@@ -2689,18 +2711,14 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 // If it's a folder, navigate into it (content swap)
                 if let (Some(true), Some(id)) = (is_container, item_id) {
-                    // Extract folder name from row
-                    let folder_name = if let Some(child) = row.child() {
-                        if let Ok(hbox) = child.downcast::<gtk::Box>() {
-                            if let Some(icon) = hbox.first_child() {
-                                if let Some(label) = icon.next_sibling() {
-                                    if let Ok(l) = label.downcast::<gtk::Label>() {
-                                        l.text().to_string()
-                                    } else { "Folder".to_string() }
-                                } else { "Folder".to_string() }
-                            } else { "Folder".to_string() }
-                        } else { "Folder".to_string() }
-                    } else { "Folder".to_string() };
+                    // Extract folder name from row: hbox -> [icon, text_box -> [name_label, path_label?], arrow]
+                    let folder_name = row.child()
+                        .and_then(|child| child.first_child())          // icon
+                        .and_then(|icon| icon.next_sibling())           // text_box
+                        .and_then(|text_box| text_box.first_child())    // name_label
+                        .and_then(|label| label.downcast::<gtk::Label>().ok())
+                        .map(|l| l.text().to_string())
+                        .unwrap_or_else(|| "Folder".to_string());
 
                     println!("Navigating into: {}", folder_name);
 
