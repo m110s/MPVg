@@ -72,7 +72,7 @@ fn find_next_video_in_folder(current: &std::path::Path) -> Option<String> {
 }
 
 /// Header popovers (Open, DLNA) size to their content within this range.
-const POPOVER_MIN_WIDTH: i32 = 240;
+const POPOVER_MIN_WIDTH: i32 = 220;
 const POPOVER_MAX_WIDTH: i32 = 450;
 /// Max natural width of list item labels in chars (actual width is clamped by POPOVER_MAX_WIDTH).
 const POPOVER_LABEL_CHARS: i32 = 60;
@@ -1784,7 +1784,7 @@ pub fn run() -> gtk::glib::ExitCode {
         open_breadcrumb.set_xalign(0.0);
         open_breadcrumb.set_ellipsize(gtk::pango::EllipsizeMode::Start);
         open_breadcrumb.set_max_width_chars(1);
-        open_breadcrumb.add_css_class("dim-label");
+        open_breadcrumb.add_css_class("heading");
         open_nav_box.append(&open_breadcrumb);
 
         open_nav_box.set_visible(false);
@@ -2413,7 +2413,7 @@ pub fn run() -> gtk::glib::ExitCode {
         breadcrumb_label.set_hexpand(true);
         breadcrumb_label.set_ellipsize(gtk::pango::EllipsizeMode::Start);  // Ellipsize at start to always show current folder
         breadcrumb_label.set_max_width_chars(1);  // Single line, auto-fits available space
-        breadcrumb_label.add_css_class("dim-label");
+        breadcrumb_label.add_css_class("heading");
         breadcrumb_box.append(&breadcrumb_label);
 
         dlna_box.append(&breadcrumb_box);
