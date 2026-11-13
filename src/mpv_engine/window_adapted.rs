@@ -1584,8 +1584,7 @@ pub fn run() -> gtk::glib::ExitCode {
         open_popover.set_position(gtk::PositionType::Bottom);
         open_popover.set_has_arrow(true);
         open_popover.set_autohide(false);
-        // Left edge of popover aligned with left edge of button (native GTK positioning)
-        open_popover.set_halign(gtk::Align::Start);
+        // Default GTK positioning: centered under button, compositor slides it to stay on screen
 
 
         let open_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -2789,8 +2788,7 @@ pub fn run() -> gtk::glib::ExitCode {
         dlna_popover.set_position(gtk::PositionType::Bottom);
         dlna_popover.set_has_arrow(true);
         dlna_popover.set_autohide(false);
-        // Left edge of popover aligned with left edge of button (native GTK positioning)
-        dlna_popover.set_halign(gtk::Align::Start);
+        // Default GTK positioning: centered under button, compositor slides it to stay on screen
 
         // Return focus to window when DLNA popover closes
         dlna_popover.connect_closed({
@@ -2860,8 +2858,7 @@ pub fn run() -> gtk::glib::ExitCode {
         recent_popover.set_position(gtk::PositionType::Bottom);
         recent_popover.set_has_arrow(true);
         recent_popover.set_autohide(false);
-        // Left edge of popover aligned with left edge of button (native GTK positioning)
-        recent_popover.set_halign(gtk::Align::Start);
+        // Default GTK positioning: centered under button, compositor slides it to stay on screen
         recent_button.set_popover(Some(&recent_popover));
 
         let recent_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -3409,8 +3406,6 @@ pub fn run() -> gtk::glib::ExitCode {
         let menu_popover = gtk::Popover::new();
         menu_popover.set_has_arrow(true);
         menu_popover.set_autohide(false);
-        // Right edge of popover aligned with right edge of button (mirrors left-side menus)
-        menu_popover.set_halign(gtk::Align::End);
         let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
         menu_box.set_margin_top(4);
         menu_box.set_margin_bottom(4);
