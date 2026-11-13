@@ -142,46 +142,6 @@ fn find_parent_listbox(widget: &gtk::Widget) -> Option<gtk::ListBox> {
     None
 }
 
-/// Helper function to find SearchEntry in popover (for refresh after remove)
-fn find_search_entry_in_popover(listbox: &gtk::ListBox) -> Option<gtk::SearchEntry> {
-    // Walk up: listbox -> scroll -> main_box -> popover
-    let mut current = listbox.parent();
-    while let Some(widget) = current {
-        if let Ok(popover) = widget.clone().downcast::<gtk::Popover>() {
-            // Search recursively in popover children
-            return find_search_entry_recursive(popover.child().as_ref());
-        }
-        current = widget.parent();
-    }
-    None
-}
-
-/// Recursive helper to find SearchEntry widget
-fn find_search_entry_recursive(widget: Option<&gtk::Widget>) -> Option<gtk::SearchEntry> {
-    if let Some(w) = widget {
-        if let Ok(entry) = w.clone().downcast::<gtk::SearchEntry>() {
-            return Some(entry);
-        }
-
-        // Try first child if this is a container
-        if let Some(first_child) = w.first_child() {
-            if let Some(found) = find_search_entry_recursive(Some(&first_child)) {
-                return Some(found);
-            }
-
-            // Try siblings
-            let mut sibling = first_child.next_sibling();
-            while let Some(s) = sibling {
-                if let Some(found) = find_search_entry_recursive(Some(&s)) {
-                    return Some(found);
-                }
-                sibling = s.next_sibling();
-            }
-        }
-    }
-    None
-}
-
 /// Recursive search helper function for DLNA
 fn recursive_search_helper(
     client: &DlnaClient,

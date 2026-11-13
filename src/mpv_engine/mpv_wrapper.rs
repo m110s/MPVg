@@ -139,6 +139,7 @@ impl MpvWrapper {
             set_opt("video-sync", &config.video_sync);
 
             set_opt("hr-seek", "yes");
+            set_opt("load-stats-overlay", "yes");
 
             // Watch-later: MPV's built-in resume system (same approach as Celluloid)
             // MPV saves/restores playback position automatically

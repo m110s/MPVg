@@ -1,1 +1,5 @@
 /target
+/builddir
+/repo
+/mpvg.flatpak
+/.flatpak-builder

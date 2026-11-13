@@ -46,6 +46,28 @@ else
     CONFIG_DIR="$HOME/.config/mpvg"
 fi
 
+# Clean up conflicting installation from the other install mode
+if [[ $EUID -eq 0 ]]; then
+    # System install — remove leftover user install
+    USER_DESKTOP="$ORIGINAL_HOME/.local/share/applications/$APP_ID.desktop"
+    USER_BINARY="$ORIGINAL_HOME/.local/bin/$APP_NAME"
+    if [[ -f "$USER_DESKTOP" ]]; then
+        echo -e "${YELLOW}🧹 Removing conflicting user desktop file...${NC}"
+        rm -f "$USER_DESKTOP"
+        sudo -u "$ORIGINAL_USER" update-desktop-database "$ORIGINAL_HOME/.local/share/applications/" 2>/dev/null || true
+    fi
+    if [[ -f "$USER_BINARY" ]]; then
+        echo -e "${YELLOW}🧹 Removing conflicting user binary...${NC}"
+        rm -f "$USER_BINARY"
+    fi
+else
+    # User install — remove leftover system install
+    if [[ -f "/usr/share/applications/$APP_ID.desktop" ]]; then
+        echo -e "${YELLOW}⚠️  System install detected at /usr/share/applications/$APP_ID.desktop${NC}"
+        echo -e "${YELLOW}   Run 'sudo rm /usr/share/applications/$APP_ID.desktop' to avoid conflicts${NC}"
+    fi
+fi
+
 # Create directories
 echo -e "${BLUE}📂 Creating directories...${NC}"
 mkdir -p "$INSTALL_DIR"
@@ -131,7 +153,7 @@ Icon=$APP_ID
 Exec=$INSTALL_DIR/$APP_NAME %U
 Terminal=false
 Categories=AudioVideo;Video;Player;GTK;
-MimeType=video/*;audio/*;
+MimeType=video/mp4;video/x-matroska;video/webm;video/vnd.avi;video/avi;video/x-avi;video/x-msvideo;video/msvideo;video/quicktime;video/x-ms-wmv;video/x-ms-wmx;video/ogg;video/x-ogm+ogg;video/x-ogm;video/x-theora;video/x-theora+ogg;video/mpeg;video/x-mpeg2;video/x-mpeg3;video/mp2t;video/x-m4v;video/divx;video/vnd.divx;video/flv;video/x-flv;video/3gp;video/3gpp;video/3gpp2;video/dv;video/x-flic;video/fli;video/mkv;
 Keywords=video;player;media;mpv;movie;film;
 StartupNotify=true
 EOF
@@ -171,7 +193,7 @@ echo -e "${BLUE}🔗 Registering MIME type handlers...${NC}"
 if [ "$USER_INSTALL" = true ]; then
     # Register as handler for video files
     if command -v xdg-mime &> /dev/null; then
-        for mime in video/mp4 video/x-matroska video/avi video/quicktime video/webm audio/mpeg audio/x-vorbis audio/x-flac; do
+        for mime in video/mp4 video/x-matroska video/webm video/vnd.avi video/avi video/x-avi video/x-msvideo video/msvideo video/quicktime video/x-ms-wmv video/x-ms-wmx video/ogg video/x-ogm+ogg video/x-ogm video/x-theora video/x-theora+ogg video/mpeg video/x-mpeg2 video/x-mpeg3 video/mp2t video/x-m4v video/divx video/vnd.divx video/flv video/x-flv video/3gp video/3gpp video/3gpp2 video/dv video/mkv; do
             xdg-mime default "$APP_ID.desktop" "$mime" 2>/dev/null || true
         done
         echo -e "${GREEN}✅ Registered as video/audio file handler${NC}"
