@@ -71,6 +71,35 @@ fn find_next_video_in_folder(current: &std::path::Path) -> Option<String> {
     }
 }
 
+/// Header popovers (Open, DLNA) size to their content within this range.
+const POPOVER_MIN_WIDTH: i32 = 300;
+const POPOVER_MAX_WIDTH: i32 = 450;
+/// Max natural width of list item labels in chars (actual width is clamped by POPOVER_MAX_WIDTH).
+const POPOVER_LABEL_CHARS: i32 = 60;
+
+/// Hide the button's tooltip while its popover is open (otherwise the tooltip stays
+/// on top of the popover), and restore it when the popover closes.
+/// `set_tooltip_text(None)` triggers a tooltip query, which hides an already visible tooltip.
+fn hide_tooltip_while_open(button: &impl IsA<gtk::Widget>, popover: &gtk::Popover) {
+    let button = button.clone().upcast::<gtk::Widget>();
+    let saved: Rc<RefCell<Option<glib::GString>>> = Rc::new(RefCell::new(None));
+    popover.connect_show({
+        let button = button.clone();
+        let saved = saved.clone();
+        move |_| {
+            if let Some(text) = button.tooltip_text() {
+                *saved.borrow_mut() = Some(text);
+                button.set_tooltip_text(None);
+            }
+        }
+    });
+    popover.connect_closed(move |_| {
+        if let Some(text) = saved.borrow_mut().take() {
+            button.set_tooltip_text(Some(&text));
+        }
+    });
+}
+
 /// Wrap content_box in ScrolledWindow if it has many children, or set directly on popover
 fn wrap_popover_content(popover: &gtk::Popover, content_box: &gtk::Box, max_height: i32) {
     let mut count = 0;
@@ -1588,7 +1617,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
 
         let open_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        open_main_box.set_size_request(450, -1);
+        open_main_box.set_size_request(POPOVER_MIN_WIDTH, -1);
         open_main_box.set_margin_top(6);
         open_main_box.set_margin_bottom(6);
         open_main_box.set_margin_start(6);
@@ -1790,7 +1819,9 @@ pub fn run() -> gtk::glib::ExitCode {
         // Bookmark folders scrollable list
         let open_scroll = gtk::ScrolledWindow::new();
         open_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        open_scroll.set_min_content_width(450);
+        // Width follows content (POPOVER_MIN_WIDTH..POPOVER_MAX_WIDTH), longer names ellipsize
+        open_scroll.set_propagate_natural_width(true);
+        open_scroll.set_max_content_width(POPOVER_MAX_WIDTH);
         open_scroll.set_min_content_height(100);
         open_scroll.set_max_content_height(415);
         open_scroll.set_propagate_natural_height(true);
@@ -1802,6 +1833,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         open_popover.set_child(Some(&open_main_box));
         open_button.set_popover(Some(&open_popover));
+        hide_tooltip_while_open(&open_button, &open_popover);
 
         // Navigation state for folder browsing
         let open_nav_stack: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
@@ -1871,7 +1903,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     name_label.set_xalign(0.0);
                     name_label.set_hexpand(true);
                     name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                    name_label.set_max_width_chars(1);
+                    name_label.set_max_width_chars(POPOVER_LABEL_CHARS);
                     hbox.append(&name_label);
 
                     let arrow = gtk::Label::new(Some("›"));
@@ -1978,7 +2010,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     name_label.set_xalign(0.0);
                     name_label.set_hexpand(true);
                     name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                    name_label.set_max_width_chars(1);
+                    name_label.set_max_width_chars(POPOVER_LABEL_CHARS);
                     hbox.append(&name_label);
 
                     let arrow = gtk::Label::new(Some("›"));
@@ -2013,7 +2045,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     name_label.set_xalign(0.0);
                     name_label.set_hexpand(true);
                     name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                    name_label.set_max_width_chars(1);
+                    name_label.set_max_width_chars(POPOVER_LABEL_CHARS);
                     hbox.append(&name_label);
 
                     unsafe {
@@ -2292,7 +2324,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 name_label.set_xalign(0.0);
                 name_label.set_hexpand(true);
                 name_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                name_label.set_max_width_chars(1); // Let layout determine actual width
+                name_label.set_max_width_chars(POPOVER_LABEL_CHARS); // Natural width drives popover width (clamped by scroll max)
                 hbox.append(&name_label);
 
                 // Arrow for folders only
@@ -2324,6 +2356,7 @@ pub fn run() -> gtk::glib::ExitCode {
         // Create DLNA popover
         let dlna_popover = gtk::Popover::new();
         let dlna_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        dlna_box.set_size_request(POPOVER_MIN_WIDTH, -1);
         dlna_box.set_margin_top(6);
         dlna_box.set_margin_bottom(6);
         dlna_box.set_margin_start(6);
@@ -2388,9 +2421,11 @@ pub fn run() -> gtk::glib::ExitCode {
         let search_active: Rc<RefCell<bool>> = Rc::new(RefCell::new(false));
         let search_timeout_id: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
 
-        // ScrolledWindow for list - fixed width, flexible height
+        // ScrolledWindow for list - width follows content (POPOVER_MIN_WIDTH..POPOVER_MAX_WIDTH), flexible height
         let scrolled = gtk::ScrolledWindow::new();
-        scrolled.set_min_content_width(450);
+        scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scrolled.set_propagate_natural_width(true);
+        scrolled.set_max_content_width(POPOVER_MAX_WIDTH);
         scrolled.set_min_content_height(100);
         scrolled.set_max_content_height(415);
         scrolled.set_propagate_natural_height(true);
@@ -2684,6 +2719,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         dlna_popover.set_child(Some(&dlna_box));
         dlna_button.set_popover(Some(&dlna_popover));
+        hide_tooltip_while_open(&dlna_button, &dlna_popover);
 
         // Load default server from config and populate when popover is shown
         dlna_popover.connect_show({
@@ -2860,6 +2896,7 @@ pub fn run() -> gtk::glib::ExitCode {
         recent_popover.set_autohide(false);
         // Default GTK positioning: centered under button, compositor slides it to stay on screen
         recent_button.set_popover(Some(&recent_popover));
+        hide_tooltip_while_open(&recent_button, &recent_popover);
 
         let recent_main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         recent_main_box.set_size_request(500, -1);
@@ -4774,6 +4811,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         menu_popover.set_child(Some(&menu_box));
         menu_button.set_popover(Some(&menu_popover));
+        hide_tooltip_while_open(&menu_button, &menu_popover);
         *menu_popover_ref.borrow_mut() = Some(menu_popover.clone());
 
         // Motion controller for hamburger menu popover (prevents UI auto-hide)
@@ -5284,6 +5322,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         audio_popover.set_child(Some(&audio_box));
         audio_btn.set_popover(Some(&audio_popover));
+        hide_tooltip_while_open(&audio_btn, &audio_popover);
 
         // CRITICAL: Set properties directly on popover AFTER set_popover
         audio_popover.set_autohide(false);
@@ -5389,6 +5428,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         subtitle_popover.set_child(Some(&subtitle_box));
         subtitle_btn.set_popover(Some(&subtitle_popover));
+        hide_tooltip_while_open(&subtitle_btn, &subtitle_popover);
 
         // Store popover reference for later population
         *subtitle_popover_ref.borrow_mut() = Some(subtitle_popover.clone());
@@ -5632,6 +5672,7 @@ pub fn run() -> gtk::glib::ExitCode {
         volume_btn.add_controller(volume_gesture);
 
         let popup = volume_btn.popup().downcast::<gtk::Popover>().unwrap();
+        hide_tooltip_while_open(&volume_btn, &popup);
         popup.set_position(gtk::PositionType::Top);
         popup.set_has_arrow(true);
         popup.set_offset(0, -5); // Move 5px more up
