@@ -16,5 +16,6 @@
     <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-volume-medium-symbolic.svg">icons/scalable/actions/mpvg-volume-medium-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-volume-high-symbolic.svg">icons/scalable/actions/mpvg-volume-high-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-open-menu-symbolic.svg">icons/scalable/actions/mpvg-open-menu-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-go-back-symbolic.svg">icons/scalable/actions/mpvg-go-back-symbolic.svg</file>
   </gresource>
 </gresources>

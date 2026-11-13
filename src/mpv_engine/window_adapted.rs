@@ -1774,7 +1774,7 @@ pub fn run() -> gtk::glib::ExitCode {
         open_nav_box.set_margin_bottom(4);
 
         let open_back_btn = gtk::Button::new();
-        open_back_btn.set_icon_name("go-previous-symbolic");
+        open_back_btn.set_icon_name("mpvg-go-back-symbolic");
         open_back_btn.add_css_class("flat");
         open_back_btn.set_visible(false);
         open_nav_box.append(&open_back_btn);
@@ -2401,7 +2401,7 @@ pub fn run() -> gtk::glib::ExitCode {
         breadcrumb_box.set_margin_bottom(4);
 
         let back_button = gtk::Button::new();
-        back_button.set_icon_name("go-previous-symbolic");
+        back_button.set_icon_name("mpvg-go-back-symbolic");
         back_button.set_tooltip_text(Some("Back"));
         back_button.add_css_class("flat");
         back_button.set_visible(false); // Hidden at root level

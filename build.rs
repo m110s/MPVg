@@ -19,6 +19,7 @@ fn main() {
     println!("cargo:rerun-if-changed=data/icons/scalable/actions/mpvg-volume-medium-symbolic.svg");
     println!("cargo:rerun-if-changed=data/icons/scalable/actions/mpvg-volume-high-symbolic.svg");
     println!("cargo:rerun-if-changed=data/icons/scalable/actions/mpvg-open-menu-symbolic.svg");
+    println!("cargo:rerun-if-changed=data/icons/scalable/actions/mpvg-go-back-symbolic.svg");
 
     let status = std::process::Command::new("glib-compile-resources")
         .args(&["--sourcedir=data", "--target=data/mpvg.gresource", "data/mpvg.gresource.xml"])
