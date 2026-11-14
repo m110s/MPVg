@@ -108,7 +108,7 @@ pub fn run() -> glib::ExitCode {
                         if let Ok(file) = result {
                             if let Some(path) = file.path() {
                                 println!("Loading: {:?}", path);
-                                if let Err(e) = mpv.borrow().load_file(path.to_str().unwrap()) {
+                                if let Err(e) = mpv.borrow().load_file(path.to_str().unwrap(), None) {
                                     eprintln!("Load failed: {}", e);
                                 }
                             }

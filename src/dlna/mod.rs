@@ -6,6 +6,15 @@ use std::time::Duration;
 use std::error::Error;
 use futures_util::stream::StreamExt;
 use tokio::runtime::Runtime;
+use std::cell::RefCell;
+
+/// Max time for one network request to the DLNA server. Browsing runs on the UI thread,
+/// so an unreachable server must fail fast instead of freezing the app until TCP gives up.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Items requested per Browse call (servers may cap this; we page until TotalMatches)
+const BROWSE_PAGE_SIZE: u32 = 500;
+/// Safety cap for paging (500 * 40 = 20000 items in one folder)
+const MAX_BROWSE_PAGES: u32 = 40;
 
 #[derive(Debug, Clone)]
 pub struct DlnaItem {
@@ -26,6 +35,9 @@ pub struct DlnaServer {
 pub struct DlnaClient {
     runtime: Runtime,
     current_server: Option<DlnaServer>,
+    /// Device description of the connected server (URL, device). Fetched once instead of
+    /// on every Browse call (saves one HTTP round-trip per folder click).
+    device_cache: RefCell<Option<(String, rupnp::Device)>>,
 }
 
 impl DlnaClient {
@@ -37,6 +49,7 @@ impl DlnaClient {
         Ok(DlnaClient {
             runtime,
             current_server: None,
+            device_cache: RefCell::new(None),
         })
     }
 
@@ -88,6 +101,10 @@ impl DlnaClient {
     /// Connect to a specific DLNA server
     pub fn connect(&mut self, server: DlnaServer) -> Result<(), Box<dyn Error>> {
         println!("Connecting to DLNA server: {} ({})", server.friendly_name, server.url);
+        let changed = self.current_server.as_ref().map(|s| s.url != server.url).unwrap_or(true);
+        if changed {
+            self.device_cache.borrow_mut().take();
+        }
         self.current_server = Some(server);
         Ok(())
     }
@@ -96,7 +113,7 @@ impl DlnaClient {
     /// Equivalent to mpvDLNA.py browse() function
     ///
     /// object_id: Container ID to browse ("0" for root)
-    /// count: Maximum number of items to return (0 = all)
+    /// count: Maximum number of items to return (0 = all, paged internally)
     pub fn browse(&self, object_id: &str, count: u32) -> Result<Vec<DlnaItem>, Box<dyn Error>> {
         let server = self.current_server.as_ref()
             .ok_or("Not connected to any DLNA server")?;
@@ -104,40 +121,60 @@ impl DlnaClient {
         self.runtime.block_on(async {
             println!("Browsing container '{}' on server '{}'...", object_id, server.friendly_name);
 
-            // Load the device from URL
-            let uri: Uri = server.url.parse()
-                .map_err(|e| format!("Invalid URI: {}", e))?;
-            let device = rupnp::Device::from_url(uri).await?;
-
-            // Get ContentDirectory service
+            let device = self.device(&server.url).await?;
             let content_dir = device.find_service(&URN::service("schemas-upnp-org", "ContentDirectory", 1))
                 .ok_or("ContentDirectory service not found")?;
 
-            // Call Browse action (equivalent to Python device.ContentDirectory.Browse())
-            let browse_result = content_dir.action(
-                device.url(),
-                "Browse",
-                &format!(
+            let mut items = Vec::new();
+            let mut start: u32 = 0;
+            for _ in 0..MAX_BROWSE_PAGES {
+                let page_size = if count == 0 { BROWSE_PAGE_SIZE } else { (count - items.len() as u32).min(BROWSE_PAGE_SIZE) };
+                let args = format!(
                     r#"<ObjectID>{}</ObjectID>
                        <BrowseFlag>BrowseDirectChildren</BrowseFlag>
                        <Filter>*</Filter>
-                       <StartingIndex>0</StartingIndex>
+                       <StartingIndex>{}</StartingIndex>
                        <RequestedCount>{}</RequestedCount>
                        <SortCriteria></SortCriteria>"#,
-                    object_id, count
-                )
-            ).await?;
+                    xml_escape(object_id), start, page_size
+                );
+                let response = tokio::time::timeout(REQUEST_TIMEOUT, content_dir.action(device.url(), "Browse", &args))
+                    .await
+                    .map_err(|_| format!("DLNA server did not respond within {}s", REQUEST_TIMEOUT.as_secs()))??;
 
-            // Parse DIDL-Lite XML response
-            let result_xml = browse_result.get("Result")
-                .ok_or("No Result in Browse response")?;
+                let result_xml = response.get("Result").ok_or("No Result in Browse response")?;
+                let page = self.parse_didl_lite(result_xml)?;
+                let returned = response.get("NumberReturned").and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(page.len() as u32);
+                let total = response.get("TotalMatches").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+                items.extend(page);
+                start += returned;
 
-            println!("Browse response received, parsing XML...");
-            let items = self.parse_didl_lite(result_xml)?;
+                // Done: server returned nothing more, reached the total, or caller's limit
+                if returned == 0 || total == 0 || start >= total || (count > 0 && items.len() as u32 >= count) {
+                    break;
+                }
+                println!("Browse '{}': {}/{} items, fetching next page...", object_id, start, total);
+            }
 
             println!("Found {} items in container '{}'", items.len(), object_id);
             Ok(items)
         })
+    }
+
+    /// Device description for `url`, cached per server (invalidated when the server changes).
+    async fn device(&self, url: &str) -> Result<rupnp::Device, Box<dyn Error>> {
+        if let Some((cached_url, device)) = self.device_cache.borrow().as_ref() {
+            if cached_url == url {
+                return Ok(device.clone());
+            }
+        }
+        let uri: Uri = url.parse().map_err(|e| format!("Invalid URI: {}", e))?;
+        let device = tokio::time::timeout(REQUEST_TIMEOUT, rupnp::Device::from_url(uri))
+            .await
+            .map_err(|_| format!("DLNA server did not respond within {}s", REQUEST_TIMEOUT.as_secs()))??;
+        *self.device_cache.borrow_mut() = Some((url.to_string(), device.clone()));
+        Ok(device)
     }
 
     /// Parse DIDL-Lite XML format used by DLNA/UPnP
@@ -205,6 +242,15 @@ impl DlnaClient {
         Ok(items)
     }
 
+}
+
+/// Escape text for inclusion in the SOAP XML body (object IDs may contain &, <, quotes)
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 impl Default for DlnaClient {

@@ -1,6 +1,7 @@
 // PlayerWrapper - Adapter that wraps MpvWrapper to provide the same API as Player
-use super::mpv_wrapper::MpvWrapper;
+use super::mpv_wrapper::{MpvEvent, MpvWrapper};
 use libmpv_sys::*;
+use std::collections::VecDeque;
 use std::ffi::{CString, CStr, c_void};
 use std::ptr;
 
@@ -10,8 +11,10 @@ pub struct PlayerWrapper {
     has_render_context: bool,
     // Cached state
     paused: bool,
-    // Force next render (set on resize/fullscreen to redraw paused frame)
-    force_render: bool,
+    // Events drained from mpv but not yet handled by the UI.
+    // mpv's queue can be drained from several places (event timer, seek throttle);
+    // buffering here guarantees no event is lost.
+    pending_events: VecDeque<MpvEvent>,
 }
 
 // Dummy error type to match Player API
@@ -32,6 +35,8 @@ pub struct Track {
     pub title: Option<String>,
     pub lang: Option<String>,
     pub selected: bool,
+    /// File name of an external track (subtitle file next to the video, or added via Load)
+    pub external_filename: Option<String>,
 }
 
 impl PlayerWrapper {
@@ -41,7 +46,7 @@ impl PlayerWrapper {
             initialized: false,
             has_render_context: false,
             paused: true,
-            force_render: false,
+            pending_events: VecDeque::new(),
         }
     }
 
@@ -77,24 +82,29 @@ impl PlayerWrapper {
         self.has_render_context
     }
 
-    /// Request a forced render on next frame (e.g., after resize/fullscreen toggle).
-    /// This redraws the last MPV frame even when paused.
-    pub fn request_render(&mut self) {
-        self.force_render = true;
+    /// True if mpv has a new video frame to draw (MPV_RENDER_UPDATE_FRAME).
+    /// Call after mpv's update callback fired, before queueing a GLArea render.
+    pub fn has_new_frame(&self) -> bool {
+        self.mpv_wrapper.check_update()
     }
 
+    /// Render the current mpv frame into the GLArea framebuffer.
+    ///
+    /// Must draw on EVERY render signal: GtkGLArea hands out a texture from a pool,
+    /// whose content is whatever was drawn into it some frames ago. Skipping the draw
+    /// (e.g. when mpv reports no new frame) would show that stale frame → judder/flash.
+    /// mpv redraws the last frame cheaply when there is no new one.
     pub fn render_opengl(&mut self, _widget: &gtk::GLArea, width: i32, height: i32) -> Result<(), MpvEngineError> {
-        let has_new_frame = self.mpv_wrapper.check_update();
-        if has_new_frame || self.force_render {
-            self.force_render = false;
-            self.mpv_wrapper.render_frame(width, height);
-        }
+        // Acknowledge the update (required after mpv's update callback fired)
+        let _ = self.mpv_wrapper.check_update();
+        self.mpv_wrapper.render_frame(width, height);
         Ok(())
     }
 
-    pub fn load_file(&mut self, path: &str) -> Result<(), MpvEngineError> {
+    /// Load a file or URL. `title` overrides the displayed media title (used for DLNA streams).
+    pub fn load_file(&mut self, path: &str, title: Option<&str>) -> Result<(), MpvEngineError> {
         // mpv_wrapper.load_file() unpauses before loadfile (Celluloid approach)
-        self.mpv_wrapper.load_file(path)
+        self.mpv_wrapper.load_file(path, title)
             .map_err(|e| MpvEngineError(e))?;
         self.paused = false;
         Ok(())
@@ -189,10 +199,6 @@ impl PlayerWrapper {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn drain_events(&self) -> bool {
-        self.mpv_wrapper.drain_events()
-    }
 
     #[allow(dead_code)]
     pub fn seek_absolute(&mut self, seconds: f64) -> Result<(), MpvEngineError> {
@@ -349,8 +355,80 @@ impl PlayerWrapper {
         }
     }
 
-    pub fn process_events(&mut self) -> bool {
-        self.mpv_wrapper.drain_events()
+    /// Drain mpv's event queue into the internal buffer (safe to call from anywhere).
+    pub fn process_events(&mut self) {
+        let events = self.mpv_wrapper.drain_events();
+        self.pending_events.extend(events);
+    }
+
+    /// Take all buffered events for the UI to handle.
+    pub fn take_events(&mut self) -> Vec<MpvEvent> {
+        self.pending_events.drain(..).collect()
+    }
+
+    /// Display size of the video as it appears on screen: aspect ratio corrected
+    /// (anamorphic DVD/TV content) and rotated (phone videos with rotation metadata).
+    pub fn get_display_size(&self) -> Option<(i64, i64)> {
+        let w = self.get_video_width()?;
+        let h = self.get_video_height()?;
+        // dwidth/dheight = video-out-params/dw,dh. Rotation still to be applied by the VO
+        // is video-out-params/rotate: vo=libmpv rotates in the renderer (dwidth unrotated,
+        // rotate=90/270); other VOs get a rotate filter (dwidth already rotated, rotate=0).
+        // video-params/rotate must NOT be used — it would double-rotate in the filter case.
+        let rotate = self.get_property_i64("video-out-params/rotate").unwrap_or(0);
+        if rotate.rem_euclid(180) == 90 {
+            Some((h, w))
+        } else {
+            Some((w, h))
+        }
+    }
+
+    pub fn get_property_flag(&self, name: &str) -> bool {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return false;
+            }
+            let mut value: i32 = 0;
+            let Ok(n) = CString::new(name) else { return false };
+            let rc = mpv_get_property(handle, n.as_ptr(), mpv_format_MPV_FORMAT_FLAG,
+                                      &mut value as *mut _ as *mut c_void);
+            rc == 0 && value != 0
+        }
+    }
+
+    pub fn get_property_i64(&self, name: &str) -> Option<i64> {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return None;
+            }
+            let mut value: i64 = 0;
+            let n = CString::new(name).ok()?;
+            let rc = mpv_get_property(handle, n.as_ptr(), mpv_format_MPV_FORMAT_INT64,
+                                      &mut value as *mut _ as *mut c_void);
+            if rc == 0 { Some(value) } else { None }
+        }
+    }
+
+    pub fn get_property_string(&self, name: &str) -> Option<String> {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return None;
+            }
+            let n = CString::new(name).ok()?;
+            let mut ptr_out: *mut std::os::raw::c_char = ptr::null_mut();
+            let rc = mpv_get_property(handle, n.as_ptr(), mpv_format_MPV_FORMAT_STRING,
+                                      &mut ptr_out as *mut _ as *mut c_void);
+            if rc == 0 && !ptr_out.is_null() {
+                let s = CStr::from_ptr(ptr_out).to_string_lossy().into_owned();
+                mpv_free(ptr_out as *mut c_void);
+                Some(s)
+            } else {
+                None
+            }
+        }
     }
 
     pub fn get_audio_track(&self) -> i64 {
@@ -609,6 +687,14 @@ impl PlayerWrapper {
                     None
                 };
 
+                // External track (separate subtitle/audio file): keep its file name for the menu
+                let external_filename = if self.get_property_flag(&format!("track-list/{}/external", i)) {
+                    self.get_property_string(&format!("track-list/{}/external-filename", i))
+                        .map(|f| f.rsplit('/').next().unwrap_or(&f).to_string())
+                } else {
+                    None
+                };
+
                 // Determine if this track is selected
                 let selected = match track_type {
                     "audio" => track_id == current_audio,
@@ -621,6 +707,7 @@ impl PlayerWrapper {
                     title,
                     lang,
                     selected,
+                    external_filename,
                 });
             }
 
@@ -816,6 +903,332 @@ impl PlayerWrapper {
             } else {
                 None
             }
+        }
+    }
+}
+
+/// Engine tests: run real libmpv headless (vo=null, ao=null) against generated media.
+/// Run with: cargo test --release engine_ -- --test-threads=1 --nocapture
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mpv_engine::mpv_wrapper::EndFileReason;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    /// Generate test media once into a temp dir. Returns None if ffmpeg is unavailable.
+    fn media_dir() -> Option<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("mpvg-engine-tests-{}", std::process::id()));
+        if dir.join("done").exists() {
+            return Some(dir);
+        }
+        std::fs::create_dir_all(&dir).ok()?;
+        let ff = |args: &[&str]| -> bool {
+            Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).current_dir(&dir)
+                .status().map(|s| s.success()).unwrap_or(false)
+        };
+        let ok = ff(&["-f", "lavfi", "-i", "testsrc=size=720x576:rate=25:duration=4",
+                      "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+                      "-f", "lavfi", "-i", "sine=frequency=880:duration=4",
+                      "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-preset", "ultrafast",
+                      "-c:a", "aac", "-metadata:s:a:0", "title=Commentary, Director",
+                      "-metadata:s:a:1", "language=srp", "-metadata:s:a:1", "title=Srpski",
+                      "-aspect", "16:9", "anamorphic.mkv"])
+            && ff(&["-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30:duration=4",
+                    "-f", "lavfi", "-i", "sine=duration=4", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-c:a", "aac", "-shortest", "plain720.mp4"])
+            && ff(&["-display_rotation", "90", "-i", "plain720.mp4", "-c", "copy", "rotated.mp4"]);
+        if !ok {
+            eprintln!("ffmpeg not available - skipping engine tests");
+            return None;
+        }
+        std::fs::copy(dir.join("plain720.mp4"), dir.join("withsub.mp4")).ok()?;
+        std::fs::write(dir.join("withsub.srt"), "1\n00:00:00,500 --> 00:00:03,000\nSpoljni titl\n").ok()?;
+        std::fs::write(dir.join("extra.srt"), "1\n00:00:00,500 --> 00:00:03,000\nDodatni titl\n").ok()?;
+        // Random bytes with a video extension: mpv must report an error, not "success"
+        let junk: Vec<u8> = (0..200_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        std::fs::write(dir.join("broken.mkv"), junk).ok()?;
+        std::fs::write(dir.join("done"), "").ok()?;
+        Some(dir)
+    }
+
+    fn new_player() -> PlayerWrapper {
+        let mut p = PlayerWrapper::new();
+        p.initialize(&crate::config::Config::default()).expect("mpv init");
+        // Headless: no render context, no sound
+        p.set_property_string("vo", "null");
+        p.set_property_string("ao", "null");
+        // Don't touch the user's watch-later data
+        p.set_save_position_on_quit(false);
+        p
+    }
+
+    /// Pump mpv events until `done(all_events_so_far)` is true or timeout.
+    fn pump_until(p: &mut PlayerWrapper, timeout_ms: u64, mut done: impl FnMut(&[MpvEvent]) -> bool) -> Vec<MpvEvent> {
+        let start = Instant::now();
+        let mut all = Vec::new();
+        while start.elapsed() < Duration::from_millis(timeout_ms) {
+            p.process_events();
+            all.extend(p.take_events());
+            if done(&all) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        all
+    }
+
+    /// Load and wait like the UI does: until mpv reports a video size change AFTER the
+    /// new file started and the size is readable (or an error ends the file).
+    fn load_and_wait(p: &mut PlayerWrapper, path: &Path, title: Option<&str>) -> Vec<MpvEvent> {
+        p.load_file(path.to_str().unwrap(), title).expect("loadfile");
+        let start = Instant::now();
+        let mut all: Vec<MpvEvent> = Vec::new();
+        while start.elapsed() < Duration::from_millis(5000) {
+            p.process_events();
+            all.extend(p.take_events());
+            if all.iter().any(|e| matches!(e, MpvEvent::EndFile { reason: EndFileReason::Error, .. })) {
+                break;
+            }
+            // Ignore events from before this file's StartFile (e.g. initial observe notification)
+            let started = all.iter().rposition(|e| *e == MpvEvent::StartFile);
+            if let Some(i) = started {
+                let after = &all[i..];
+                if after.contains(&MpvEvent::FileLoaded)
+                    && after.contains(&MpvEvent::VideoSizeChanged)
+                    && p.get_display_size().is_some()
+                {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        all
+    }
+
+    /// Events after the last StartFile (= belonging to the most recently loaded file)
+    fn since_last_start(ev: &[MpvEvent]) -> &[MpvEvent] {
+        match ev.iter().rposition(|e| *e == MpvEvent::StartFile) {
+            Some(i) => &ev[i..],
+            None => &[],
+        }
+    }
+
+    #[test]
+    fn engine_tracks_and_titles_come_from_mpv() {
+        let Some(dir) = media_dir() else { return };
+        let mut p = new_player();
+        let ev = load_and_wait(&mut p, &dir.join("anamorphic.mkv"), None);
+        assert!(ev.contains(&MpvEvent::FileLoaded), "no FileLoaded: {:?}", ev);
+        assert!(ev.contains(&MpvEvent::TracksChanged), "no TracksChanged: {:?}", ev);
+
+        let audio = p.get_audio_tracks();
+        assert_eq!(audio.len(), 2, "audio tracks: {:?}", audio);
+        // Title with a comma and missing language must survive intact
+        assert_eq!(audio[0].title.as_deref(), Some("Commentary, Director"));
+        assert_eq!(audio[0].lang, None);
+        assert_eq!(audio[1].title.as_deref(), Some("Srpski"));
+        assert_eq!(audio[1].lang.as_deref(), Some("srp"));
+        assert_eq!(audio.iter().filter(|t| t.selected).count(), 1, "exactly one selected audio track");
+    }
+
+    #[test]
+    fn engine_display_size_is_aspect_corrected() {
+        let Some(dir) = media_dir() else { return };
+        let mut p = new_player();
+        load_and_wait(&mut p, &dir.join("anamorphic.mkv"), None);
+        // 720x576 stored, 16:9 display aspect → 1024x576 on screen
+        assert_eq!(p.get_display_size(), Some((1024, 576)));
+    }
+
+    #[test]
+    fn engine_display_size_is_rotated() {
+        let Some(dir) = media_dir() else { return };
+        let mut p = new_player();
+        load_and_wait(&mut p, &dir.join("rotated.mp4"), None);
+        // 1280x720 stored with 90° rotation → portrait on screen
+        assert_eq!(p.get_display_size(), Some((720, 1280)));
+    }
+
+    #[test]
+    fn engine_broken_file_reports_error() {
+        let Some(dir) = media_dir() else { return };
+        let mut p = new_player();
+        let ev = load_and_wait(&mut p, &dir.join("broken.mkv"), None);
+        let err = ev.iter().find_map(|e| match e {
+            MpvEvent::EndFile { reason: EndFileReason::Error, error } => Some(error.clone()),
+            _ => None,
+        });
+        assert!(err.is_some(), "expected EndFile(Error), got {:?}", ev);
+        assert!(err.unwrap().is_some(), "error message missing");
+        assert!(!ev.contains(&MpvEvent::FileLoaded), "broken file must not report FileLoaded");
+    }
+
+    #[test]
+    fn engine_external_subtitles_trigger_track_change() {
+        let Some(dir) = media_dir() else { return };
+        let mut p = new_player();
+        load_and_wait(&mut p, &dir.join("withsub.mp4"), None);
+        // withsub.srt next to the video is auto-loaded by mpv
+        let subs = p.get_subtitle_tracks();
+        assert_eq!(subs.len(), 1, "auto-loaded external sub: {:?}", subs);
+        assert_eq!(subs[0].external_filename.as_deref(), Some("withsub.srt"));
+
+        // Adding a subtitle file must emit TracksChanged (UI refreshes the menu from that)
+        p.add_subtitle_file(dir.join("extra.srt").to_str().unwrap()).unwrap();
+        let ev = pump_until(&mut p, 3000, |ev| ev.contains(&MpvEvent::TracksChanged));
+        assert!(ev.contains(&MpvEvent::TracksChanged), "no TracksChanged after sub-add: {:?}", ev);
+        let subs = p.get_subtitle_tracks();
+        assert_eq!(subs.len(), 2, "after sub-add: {:?}", subs);
+        assert!(subs.iter().any(|t| t.selected), "added subtitle should be selected");
+    }
+
+    #[test]
+    fn engine_switching_files_replaces_tracks() {
+        let Some(dir) = media_dir() else { return };
+        let mut p = new_player();
+        load_and_wait(&mut p, &dir.join("anamorphic.mkv"), None);
+        assert_eq!(p.get_audio_tracks().len(), 2);
+        let ev = load_and_wait(&mut p, &dir.join("plain720.mp4"), None);
+        assert!(ev.contains(&MpvEvent::TracksChanged));
+        assert_eq!(p.get_audio_tracks().len(), 1, "stale tracks from previous file");
+        assert_eq!(p.get_display_size(), Some((1280, 720)));
+    }
+
+    #[test]
+    fn engine_same_size_file_still_reports_size() {
+        // The UI resizes the window on VideoSizeChanged after each new file.
+        // Two files with identical resolution must still produce the event.
+        let Some(dir) = media_dir() else { return };
+        let mut p = new_player();
+        load_and_wait(&mut p, &dir.join("plain720.mp4"), None);
+        let ev = load_and_wait(&mut p, &dir.join("withsub.mp4"), None);
+        let cur = since_last_start(&ev);
+        assert!(cur.contains(&MpvEvent::VideoSizeChanged), "no size event for 2nd file: {:?}", ev);
+        assert_eq!(p.get_display_size(), Some((1280, 720)));
+    }
+
+    #[test]
+    fn engine_error_does_not_follow_good_file() {
+        // Loading a good file right after a broken one: the broken file's error must come
+        // before the good file's StartFile (the UI uses this ordering to ignore stale errors).
+        let Some(dir) = media_dir() else { return };
+        let mut p = new_player();
+        p.load_file(dir.join("broken.mkv").to_str().unwrap(), None).unwrap();
+        let ev = load_and_wait(&mut p, &dir.join("plain720.mp4"), None);
+        let cur = since_last_start(&ev);
+        assert!(cur.contains(&MpvEvent::FileLoaded), "good file not loaded: {:?}", ev);
+        assert!(!cur.iter().any(|e| matches!(e, MpvEvent::EndFile { reason: EndFileReason::Error, .. })),
+                "error reported after good file started: {:?}", ev);
+        let starts = ev.iter().filter(|e| **e == MpvEvent::StartFile).count();
+        println!("events: {:?} (StartFile count {})", ev, starts);
+    }
+
+    #[test]
+    fn engine_forced_title_for_streams() {
+        let Some(dir) = media_dir() else { return };
+        let mut p = new_player();
+        load_and_wait(&mut p, &dir.join("plain720.mp4"), Some("Naslov sa DLNA servera"));
+        assert_eq!(p.get_media_title().as_deref(), Some("Naslov sa DLNA servera"));
+        // A normal file afterwards must not inherit the forced title
+        load_and_wait(&mut p, &dir.join("withsub.mp4"), None);
+        assert_eq!(p.get_media_title().as_deref(), Some("withsub.mp4"));
+    }
+
+    /// Live test against a real DLNA server (network dependent, run explicitly):
+    /// MPVG_TEST_DLNA_URL=http://host:port/rootDesc.xml cargo test --release engine_dlna -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn engine_dlna_stream_live() {
+        use crate::dlna::{DlnaClient, DlnaItem, DlnaServer};
+        let Ok(url) = std::env::var("MPVG_TEST_DLNA_URL") else {
+            eprintln!("MPVG_TEST_DLNA_URL not set - skipping");
+            return;
+        };
+        let mut client = DlnaClient::new().unwrap();
+        client.connect(DlnaServer { friendly_name: "test".into(), url, device_type: String::new() }).unwrap();
+
+        let t = Instant::now();
+        let root = client.browse("0", 0).expect("browse root");
+        println!("root: {} items in {:?}", root.len(), t.elapsed());
+        assert!(!root.is_empty());
+
+        // Depth-first search for the first playable video item (bounded)
+        fn find_video(client: &DlnaClient, id: &str, depth: u32, visited: &mut u32) -> Option<DlnaItem> {
+            if depth > 6 || *visited > 60 { return None; }
+            *visited += 1;
+            let items = client.browse(id, 0).ok()?;
+            let video_exts = [".mkv", ".mp4", ".avi", ".m4v", ".ts", ".webm", ".mov"];
+            if let Some(v) = items.iter().find(|i| !i.is_container && i.url.as_deref()
+                .map(|u| video_exts.iter().any(|e| u.to_lowercase().ends_with(e))).unwrap_or(false)) {
+                return Some(v.clone());
+            }
+            for c in items.iter().filter(|i| i.is_container) {
+                if let Some(v) = find_video(client, &c.id, depth + 1, visited) { return Some(v); }
+            }
+            None
+        }
+        let mut visited = 0;
+        let t = Instant::now();
+        let video = find_video(&client, "0", 0, &mut visited).expect("no video found on server");
+        println!("found '{}' after browsing {} folders in {:?}: {:?}", video.title, visited, t.elapsed(), video.url);
+
+        let mut p = new_player();
+        let t = Instant::now();
+        p.load_file(video.url.as_deref().unwrap(), Some(&video.title)).unwrap();
+        let ev = pump_until(&mut p, 20000, |ev| {
+            (ev.contains(&MpvEvent::FileLoaded) && p_size_known(ev))
+                || ev.iter().any(|e| matches!(e, MpvEvent::EndFile { reason: EndFileReason::Error, .. }))
+        });
+        fn p_size_known(ev: &[MpvEvent]) -> bool {
+            ev.iter().rposition(|e| *e == MpvEvent::VideoSizeChanged) > ev.iter().position(|e| *e == MpvEvent::FileLoaded)
+        }
+        println!("events after {:?}: {:?}", t.elapsed(), ev);
+        assert!(ev.contains(&MpvEvent::FileLoaded), "stream did not load: {:?}", ev);
+        // Size may need a moment after the event
+        let size = pump_until(&mut p, 3000, |_| false).len(); let _ = size;
+        println!("display size: {:?}", p.get_display_size());
+        println!("audio tracks: {:?}", p.get_audio_tracks());
+        println!("subtitle tracks: {:?}", p.get_subtitle_tracks());
+        println!("media-title: {:?}", p.get_media_title());
+        assert!(p.get_display_size().is_some(), "no video size for DLNA stream");
+        assert!(!p.get_audio_tracks().is_empty(), "no audio tracks for DLNA stream");
+        assert_eq!(p.get_media_title().as_deref(), Some(video.title.as_str()));
+    }
+
+    /// Measure how long mpv needs until tracks/size are known, for real files:
+    /// MPVG_TEST_FILES='/path/a.mkv|/path/b.mkv' cargo test --release engine_load_timing -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn engine_load_timing_live() {
+        let Ok(files) = std::env::var("MPVG_TEST_FILES") else { return };
+        let mut p = new_player();
+        for f in files.split('|').filter(|f| !f.is_empty()) {
+            let t = Instant::now();
+            p.load_file(f, None).unwrap();
+            let mut loaded_at = None;
+            let mut size_at = None;
+            while t.elapsed() < Duration::from_secs(20) && (loaded_at.is_none() || size_at.is_none()) {
+                p.process_events();
+                let started = true;
+                for e in p.take_events() {
+                    match e {
+                        MpvEvent::FileLoaded if started => loaded_at = loaded_at.or(Some(t.elapsed())),
+                        MpvEvent::EndFile { reason: EndFileReason::Error, error } => { println!("ERROR {:?}", error); loaded_at = Some(t.elapsed()); size_at = Some(t.elapsed()); }
+                        _ => {}
+                    }
+                }
+                if loaded_at.is_some() && size_at.is_none() && p.get_display_size().is_some() {
+                    size_at = Some(t.elapsed());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            println!("{:>6.0}ms tracks ({} audio, {} sub) | {:>6.0}ms size {:?} | {}",
+                     loaded_at.map(|d| d.as_secs_f64() * 1000.0).unwrap_or(-1.0),
+                     p.get_audio_tracks().len(), p.get_subtitle_tracks().len(),
+                     size_at.map(|d| d.as_secs_f64() * 1000.0).unwrap_or(-1.0), p.get_display_size(),
+                     f.rsplit('/').next().unwrap_or(f));
         }
     }
 }

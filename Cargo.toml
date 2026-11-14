@@ -25,7 +25,7 @@ libloading = "0.8"
 
 # DLNA support - UPnP client for DLNA server browsing
 rupnp = "3.0"
-tokio = { version = "1.0", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1.0", features = ["rt-multi-thread", "macros", "time"] }
 reqwest = "0.11"
 url = "2.4"
 futures-util = "0.3"

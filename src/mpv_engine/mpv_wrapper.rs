@@ -7,6 +7,36 @@ use gtk::gdk;
 use gtk::prelude::*;
 use gtk::glib;
 
+/// Events reported by mpv that the UI reacts to (instead of guessing with fixed delays).
+#[derive(Debug, Clone, PartialEq)]
+pub enum MpvEvent {
+    /// A new file started loading (`loadfile` accepted).
+    StartFile,
+    /// File opened and demuxed: duration, metadata, media-title, track-list are valid now.
+    FileLoaded,
+    /// `track-list` changed (file loaded, external subtitle added, track added/removed).
+    TracksChanged,
+    /// Video output size changed (`dwidth`/`dheight` known or changed).
+    VideoSizeChanged,
+    /// Playback of a file ended. `error` is set when the file could not be played.
+    EndFile { reason: EndFileReason, error: Option<String> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EndFileReason {
+    Eof,
+    Stop,
+    Quit,
+    Error,
+    Redirect,
+    Unknown,
+}
+
+// Reply IDs for mpv_observe_property
+const OBSERVE_TRACK_LIST: u64 = 1;
+const OBSERVE_DWIDTH: u64 = 2;
+const OBSERVE_DHEIGHT: u64 = 3;
+
 pub struct MpvWrapper {
     mpv_ctx: *mut mpv_handle,
     render_ctx: *mut mpv_render_context,
@@ -138,6 +168,12 @@ impl MpvWrapper {
             set_opt("hwdec", &config.hwdec);
             set_opt("video-sync", &config.video_sync);
 
+            // Rendering happens on the GTK main thread. With the default (0.05s) mpv renders
+            // frames early and BLOCKS mpv_render_context_render() until their display time —
+            // measured ~35ms of every 41ms frame on 4K 24fps (UI starved). 0 = render when due,
+            // GTK presents at the next vblank. Only affects video-sync=audio (Tsukimi does the same).
+            set_opt("video-timing-offset", "0");
+
             set_opt("hr-seek", "yes");
             set_opt("load-stats-overlay", "yes");
 
@@ -194,10 +230,31 @@ impl MpvWrapper {
                 set_opt("deinterlace", "yes");
             }
 
+            // Diagnostics: extra options for experiments, e.g. MPVG_MPV_OPTS="video-timing-offset=0;video-sync=audio"
+            if let Ok(extra) = std::env::var("MPVG_MPV_OPTS") {
+                for kv in extra.split(';').filter(|kv| !kv.is_empty()) {
+                    if let Some((k, v)) = kv.split_once('=') {
+                        println!("MPVG_MPV_OPTS: {}={}", k, v);
+                        set_opt(k, v);
+                    }
+                }
+            }
+
             // Initialize mpv
             let rc = mpv_initialize(self.mpv_ctx);
             if rc < 0 {
                 return Err(format!("mpv_initialize failed: {}", rc));
+            }
+
+            // Observe properties the UI depends on. MPV_FORMAT_NONE = change notification only,
+            // the UI reads the current value when it handles the event.
+            for (id, name) in [
+                (OBSERVE_TRACK_LIST, "track-list"),
+                (OBSERVE_DWIDTH, "dwidth"),
+                (OBSERVE_DHEIGHT, "dheight"),
+            ] {
+                let n = CString::new(name).unwrap();
+                mpv_observe_property(self.mpv_ctx, id, n.as_ptr(), mpv_format_MPV_FORMAT_NONE);
             }
 
             println!("MPV initialized successfully");
@@ -352,11 +409,16 @@ impl MpvWrapper {
     /// 2. Disable END_FILE events during load (prevents spurious end-file from previous video)
     /// 3. Issue loadfile command
     /// 4. Re-enable END_FILE events
-    pub fn load_file(&self, path: &str) -> Result<(), String> {
+    ///
+    /// `title`: display title for streams whose URL has no meaningful name (DLNA).
+    /// Sets `force-media-title` (cleared for normal files so metadata/filename is used).
+    pub fn load_file(&self, path: &str, title: Option<&str>) -> Result<(), String> {
         unsafe {
             if self.mpv_ctx.is_null() {
                 return Err("MPV not initialized".into());
             }
+
+            self.set_property_string("force-media-title", title.unwrap_or(""));
 
             // Step 1: Unpause before loading (Celluloid: celluloid_mpv_set_property_flag(mpv, "pause", FALSE))
             let zero = 0i32;
@@ -477,33 +539,64 @@ impl MpvWrapper {
     /// Drain all pending MPV events from the queue.
     /// Port of Ecotube's process_mpv_events() — called via wakeup or timer.
     /// Without this, MPV event queue fills up and MPV stops responding properly.
-    /// Returns true if an END_FILE event with reason=EOF was detected.
-    pub fn drain_events(&self) -> bool {
-        let mut eof_reached = false;
+    /// Returns the events the UI cares about, in order.
+    pub fn drain_events(&self) -> Vec<MpvEvent> {
+        let mut events = Vec::new();
         unsafe {
             if self.mpv_ctx.is_null() {
-                return false;
+                return events;
             }
             loop {
                 let event = mpv_wait_event(self.mpv_ctx, 0.0);
                 if event.is_null() {
                     break;
                 }
-                if (*event).event_id == mpv_event_id_MPV_EVENT_NONE {
+                let id = (*event).event_id;
+                if id == mpv_event_id_MPV_EVENT_NONE || id == mpv_event_id_MPV_EVENT_SHUTDOWN {
                     break;
                 }
-                if (*event).event_id == mpv_event_id_MPV_EVENT_SHUTDOWN {
-                    break;
-                }
-                if (*event).event_id == mpv_event_id_MPV_EVENT_END_FILE {
+                if id == mpv_event_id_MPV_EVENT_START_FILE {
+                    events.push(MpvEvent::StartFile);
+                } else if id == mpv_event_id_MPV_EVENT_FILE_LOADED {
+                    events.push(MpvEvent::FileLoaded);
+                } else if id == mpv_event_id_MPV_EVENT_PROPERTY_CHANGE {
+                    match (*event).reply_userdata {
+                        OBSERVE_TRACK_LIST => events.push(MpvEvent::TracksChanged),
+                        OBSERVE_DWIDTH | OBSERVE_DHEIGHT => {
+                            // dwidth and dheight usually change together — report once
+                            if events.last() != Some(&MpvEvent::VideoSizeChanged) {
+                                events.push(MpvEvent::VideoSizeChanged);
+                            }
+                        }
+                        _ => {}
+                    }
+                } else if id == mpv_event_id_MPV_EVENT_END_FILE {
                     let data = (*event).data as *const mpv_event_end_file;
-                    if !data.is_null() && (*data).reason == mpv_end_file_reason_MPV_END_FILE_REASON_EOF as i32 {
-                        eof_reached = true;
+                    if !data.is_null() {
+                        let reason = match (*data).reason as u32 {
+                            r if r == mpv_end_file_reason_MPV_END_FILE_REASON_EOF as u32 => EndFileReason::Eof,
+                            r if r == mpv_end_file_reason_MPV_END_FILE_REASON_STOP as u32 => EndFileReason::Stop,
+                            r if r == mpv_end_file_reason_MPV_END_FILE_REASON_QUIT as u32 => EndFileReason::Quit,
+                            r if r == mpv_end_file_reason_MPV_END_FILE_REASON_ERROR as u32 => EndFileReason::Error,
+                            r if r == mpv_end_file_reason_MPV_END_FILE_REASON_REDIRECT as u32 => EndFileReason::Redirect,
+                            _ => EndFileReason::Unknown,
+                        };
+                        let error = if reason == EndFileReason::Error && (*data).error < 0 {
+                            let msg = mpv_error_string((*data).error);
+                            if msg.is_null() {
+                                Some(format!("error {}", (*data).error))
+                            } else {
+                                Some(std::ffi::CStr::from_ptr(msg).to_string_lossy().into_owned())
+                            }
+                        } else {
+                            None
+                        };
+                        events.push(MpvEvent::EndFile { reason, error });
                     }
                 }
             }
         }
-        eof_reached
+        events
     }
 }
 

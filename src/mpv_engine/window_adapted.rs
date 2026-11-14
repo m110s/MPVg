@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::process::Command;
 use super::player_wrapper::PlayerWrapper as Player;
+use super::mpv_wrapper::{EndFileReason, MpvEvent};
 
 const APP_ID: &str = "rs.mpvg.MPVg";
 
@@ -98,6 +99,29 @@ fn hide_tooltip_while_open(button: &impl IsA<gtk::Widget>, popover: &gtk::Popove
             button.set_tooltip_text(Some(&text));
         }
     });
+}
+
+/// Diagnostics: render the window (exactly what is on screen, incl. the video frame)
+/// to a PNG. Enabled only via MPVG_DEBUG_SNAPSHOT_DIR (GNOME blocks external screenshots).
+fn save_window_snapshot(window: &adw::ApplicationWindow, path: &std::path::Path) {
+    let (w, h) = (window.width(), window.height());
+    let target: gtk::Widget = window.content().unwrap_or_else(|| window.clone().upcast());
+    let paintable = gtk::WidgetPaintable::new(Some(&target));
+    let snapshot = gtk::Snapshot::new();
+    paintable.snapshot(snapshot.upcast_ref::<gtk::gdk::Snapshot>(), w as f64, h as f64);
+    let Some(node) = snapshot.to_node() else {
+        eprintln!("DEBUG snapshot: empty render node ({}x{}, mapped {})", w, h, window.is_mapped());
+        return;
+    };
+    let Some(renderer) = window.renderer() else {
+        eprintln!("DEBUG snapshot: no renderer");
+        return;
+    };
+    let texture = renderer.render_texture(&node, None);
+    match texture.save_to_png(path) {
+        Ok(()) => println!("DEBUG snapshot {} ({}x{} window)", path.display(), w, h),
+        Err(e) => eprintln!("DEBUG snapshot failed: {}", e),
+    }
 }
 
 /// Wrap content_box in ScrolledWindow if it has many children, or set directly on popover
@@ -207,123 +231,61 @@ fn recursive_search_helper(
     results
 }
 
-/// Track information from ffprobe
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-struct TrackInfo {
-    pub index: i32,
-    pub title: Option<String>,
-    pub lang: Option<String>,
-    pub codec: Option<String>,
-}
-
-/// Video metadata from ffprobe (dimensions + tracks)
+/// Video display size from ffprobe — used ONLY to size the window before it is shown
+/// (file passed on the command line). Everything else (tracks, later resizes) comes from mpv.
 #[derive(Debug, Clone)]
 struct VideoMetadata {
     pub width: i32,
     pub height: i32,
-    pub audio_tracks: Vec<TrackInfo>,
-    pub subtitle_tracks: Vec<TrackInfo>,
 }
 
-/// Get video metadata using ffprobe (dimensions + audio + subtitle tracks)
+/// Display size of the first real video stream: sample aspect ratio applied (anamorphic
+/// DVD/TV) and rotation metadata applied (phone videos). Single ffprobe call, JSON output.
+/// Returns None if ffprobe is missing (e.g. Flatpak) or the file has no video.
 fn get_video_metadata_ffprobe(path: &str) -> Option<VideoMetadata> {
-    // Get dimensions
-    let dimensions_output = Command::new("ffprobe")
+    let output = Command::new("ffprobe")
         .args(&[
             "-v", "error",
-            "-select_streams", "v:0",
-            "-show_entries", "stream=width,height",
-            "-of", "csv=s=x:p=0",
-            path
+            "-select_streams", "v",
+            "-show_entries", "stream=width,height,sample_aspect_ratio:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=rotate",
+            "-of", "json",
+            path,
         ])
         .output()
         .ok()?;
-
-    if !dimensions_output.status.success() {
+    if !output.status.success() {
         return None;
     }
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    parse_ffprobe_display_size(&json)
+}
 
-    let dimensions = String::from_utf8_lossy(&dimensions_output.stdout);
-    // Take only first line (m2ts files may report multiple video streams)
-    let first_line = dimensions.lines().next().unwrap_or("").trim();
-    let parts: Vec<&str> = first_line.split('x').collect();
+fn parse_ffprobe_display_size(json: &serde_json::Value) -> Option<VideoMetadata> {
+    let stream = json.get("streams")?.as_array()?.iter().find(|s| {
+        // Skip cover art (attached pictures are "video" streams too)
+        s.pointer("/disposition/attached_pic").and_then(|v| v.as_i64()).unwrap_or(0) == 0
+            && s.get("width").and_then(|v| v.as_i64()).unwrap_or(0) > 0
+    })?;
+    let w = stream.get("width")?.as_i64()? as f64;
+    let h = stream.get("height")?.as_i64()? as f64;
 
-    let (width, height) = if parts.len() >= 2 {
-        // HDR files may have extra fields from side_data (e.g., "3840x1600x")
-        let w = parts[0].parse::<i32>().ok()?;
-        let h = parts[1].parse::<i32>().ok()?;
-        (w, h)
-    } else {
-        return None;
-    };
+    // Sample aspect ratio "num:den" ("0:1" / missing = square pixels)
+    let sar = stream.get("sample_aspect_ratio").and_then(|v| v.as_str()).and_then(|s| {
+        let (n, d) = s.split_once(':')?;
+        let (n, d) = (n.parse::<f64>().ok()?, d.parse::<f64>().ok()?);
+        if n > 0.0 && d > 0.0 { Some(n / d) } else { None }
+    }).unwrap_or(1.0);
+    // Same convention as mpv: stretch width, keep height
+    let (mut dw, mut dh) = ((w * sar).round() as i32, h as i32);
 
-    // Get audio tracks
-    // Format: index,codec_name,language,title (title may be missing)
-    let audio_output = Command::new("ffprobe")
-        .args(&[
-            "-v", "error",
-            "-select_streams", "a",
-            "-show_entries", "stream=index,codec_name:stream_tags=language,title",
-            "-of", "csv=p=0",
-            path
-        ])
-        .output()
-        .ok()?;
-
-    let mut audio_tracks = Vec::new();
-    if audio_output.status.success() {
-        for line in String::from_utf8_lossy(&audio_output.stdout).lines() {
-            let parts: Vec<&str> = line.split(',').collect();
-            if parts.len() >= 1 {
-                if let Ok(index) = parts[0].parse::<i32>() {
-                    // CSV format: index,codec_name,language,title
-                    let codec = if parts.len() > 1 && !parts[1].is_empty() { Some(parts[1].to_string()) } else { None };
-                    let lang = if parts.len() > 2 && !parts[2].is_empty() { Some(parts[2].to_string()) } else { None };
-                    let title = if parts.len() > 3 && !parts[3].is_empty() { Some(parts[3].to_string()) } else { None };
-
-                    audio_tracks.push(TrackInfo { index, title, lang, codec });
-                }
-            }
-        }
+    let rotation = stream.get("side_data_list").and_then(|l| l.as_array())
+        .and_then(|l| l.iter().find_map(|sd| sd.get("rotation").and_then(|r| r.as_f64())))
+        .or_else(|| stream.pointer("/tags/rotate").and_then(|r| r.as_str()).and_then(|r| r.parse::<f64>().ok()))
+        .unwrap_or(0.0);
+    if (rotation.round() as i64).rem_euclid(180) == 90 {
+        std::mem::swap(&mut dw, &mut dh);
     }
-
-    // Get subtitle tracks
-    // Format: index,codec_name,language,title (title may be missing)
-    let subtitle_output = Command::new("ffprobe")
-        .args(&[
-            "-v", "error",
-            "-select_streams", "s",
-            "-show_entries", "stream=index,codec_name:stream_tags=language,title",
-            "-of", "csv=p=0",
-            path
-        ])
-        .output()
-        .ok()?;
-
-    let mut subtitle_tracks = Vec::new();
-    if subtitle_output.status.success() {
-        for line in String::from_utf8_lossy(&subtitle_output.stdout).lines() {
-            let parts: Vec<&str> = line.split(',').collect();
-            if parts.len() >= 1 {
-                if let Ok(index) = parts[0].parse::<i32>() {
-                    // CSV format: index,codec_name,language,title
-                    let codec = if parts.len() > 1 && !parts[1].is_empty() { Some(parts[1].to_string()) } else { None };
-                    let lang = if parts.len() > 2 && !parts[2].is_empty() { Some(parts[2].to_string()) } else { None };
-                    let title = if parts.len() > 3 && !parts[3].is_empty() { Some(parts[3].to_string()) } else { None };
-
-                    subtitle_tracks.push(TrackInfo { index, title, lang, codec });
-                }
-            }
-        }
-    }
-
-    Some(VideoMetadata {
-        width,
-        height,
-        audio_tracks,
-        subtitle_tracks,
-    })
+    Some(VideoMetadata { width: dw, height: dh })
 }
 
 pub fn run() -> gtk::glib::ExitCode {
@@ -354,19 +316,15 @@ pub fn run() -> gtk::glib::ExitCode {
         move |app, files, _hint| {
             // Store the first file path
             if let Some(file) = files.first() {
-                if let Some(path) = file.path() {
-                    let path_str = path.to_string_lossy().to_string();
-                    println!("File to open: {:?}", path);
-
-                    // Try to get video metadata using ffprobe BEFORE opening window
-                    let metadata = get_video_metadata_ffprobe(&path_str);
-                    if let Some(ref meta) = metadata {
-                        println!("Video metadata from ffprobe: {}x{}, {} audio tracks, {} subtitle tracks",
-                                 meta.width, meta.height,
-                                 meta.audio_tracks.len(), meta.subtitle_tracks.len());
-                    } else {
-                        println!("Could not read video metadata from ffprobe");
-                    }
+                // Local file → path; network URL (mpvg http://...) → URI as-is for mpv
+                let source = file.path().map(|p| p.to_string_lossy().to_string())
+                    .or_else(|| {
+                        let uri = file.uri().to_string();
+                        let scheme = uri.split(':').next().unwrap_or("").to_lowercase();
+                        ["http", "https", "rtsp", "rtmp", "smb", "ftp"].contains(&scheme.as_str()).then_some(uri)
+                    });
+                if let Some(path_str) = source {
+                    println!("File to open: {:?}", path_str);
 
                     // Check if window already exists (single instance mode)
                     if app.active_window().is_some() {
@@ -374,7 +332,16 @@ pub fn run() -> gtk::glib::ExitCode {
                         println!("Single instance: loading file in existing window: {}", path_str);
                         app.activate_action("load-file", Some(&path_str.to_variant()));
                     } else {
-                        // First launch — store file and metadata for realize callback
+                        // First launch — read display size with ffprobe BEFORE opening the window,
+                        // so it appears at the right size (no resize flicker)
+                        // (local files only — probing a URL would block on the network)
+                        let metadata = if path_str.contains("://") { None } else { get_video_metadata_ffprobe(&path_str) };
+                        if let Some(ref meta) = metadata {
+                            println!("Video display size from ffprobe: {}x{}", meta.width, meta.height);
+                        } else {
+                            println!("Could not read video size from ffprobe (window will resize when mpv knows it)");
+                        }
+                        // Store file and metadata for realize callback
                         *video_metadata.borrow_mut() = metadata;
                         *file_to_open.borrow_mut() = Some(path_str);
                         app.activate();
@@ -469,686 +436,341 @@ pub fn run() -> gtk::glib::ExitCode {
         let menu_popover_ref: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
         let open_popover_ref: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
 
-        // Store video metadata for track population
-        let current_metadata: Rc<RefCell<Option<VideoMetadata>>> = Rc::new(RefCell::new(None));
-
         // Timer SourceIds for cancelling pending populate timers on new file load
         let subtitle_populate_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let audio_populate_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-        let resize_poll_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let resize_debounce_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        // Set when a new file starts; the window is resized once mpv reports the video size
+        let resize_pending: Rc<Cell<bool>> = Rc::new(Cell::new(false));
 
-        // Function to resize window based on video resolution
-        // Window will never exceed a percentage of monitor size (default 70%, configurable in preferences)
-        let resize_window_to_video = Rc::new({
-            let player = player.clone();
+        // Resize the window to the video's display size (aspect corrected + rotated, from mpv).
+        // Window fills `window_scale`% of the monitor (scales both up and down).
+        let resize_window_to_video: Rc<dyn Fn(i64, i64)> = Rc::new({
             let window = window.clone();
-            let current_metadata = current_metadata.clone();
             let config = config.clone();
-            let resize_poll_timer = resize_poll_timer.clone();
-            move || {
-                // Cancel any existing resize polling timer
-                if let Some(old_id) = resize_poll_timer.borrow_mut().take() {
-                    old_id.remove();
+            move |video_width: i64, video_height: i64| {
+                if !config.borrow().auto_resize_window || video_width <= 0 || video_height <= 0 {
+                    return;
                 }
-
-                // Skip resize if auto-resize is disabled
-                if !config.borrow().auto_resize_window {
+                // Resizing a fullscreen/maximized window would only take effect later and surprise the user
+                if window.is_fullscreen() || window.is_maximized() {
+                    println!("Resize skipped (fullscreen/maximized): video {}x{}", video_width, video_height);
                     return;
                 }
                 let window_scale = config.borrow().window_scale as f64 / 100.0;
-                // Try ffprobe metadata first (instant, available for local files)
-                if let Some(ref metadata) = *current_metadata.borrow() {
-                    if metadata.width > 0 && metadata.height > 0 {
-                        println!("Resize from ffprobe metadata: {}x{}", metadata.width, metadata.height);
-                        let video_width = metadata.width as i64;
-                        let video_height = metadata.height as i64;
-                        use gtk::prelude::RootExt;
-                        let display = RootExt::display(&window);
-                        if let Some(surface) = window.surface() {
-                            if let Some(monitor) = display.monitor_at_surface(&surface) {
-                                let geometry = monitor.geometry();
-                                let max_width = (geometry.width() as f64 * window_scale) as i32;
-                                let max_height = (geometry.height() as f64 * window_scale) as i32;
-                                // Scale video to fill window_scale % of monitor (both up and down)
-                                let scale = (max_width as f64 / video_width as f64)
-                                    .min(max_height as f64 / video_height as f64);
-                                let target_width = (video_width as f64 * scale) as i32;
-                                let target_height = (video_height as f64 * scale) as i32;
-                                println!("Window scaled to {}% of monitor {}x{}: video {}x{} -> window {}x{}",
-                                         (window_scale * 100.0) as i32,
-                                         geometry.width(), geometry.height(),
-                                         video_width, video_height, target_width, target_height);
-                                // Force resize on Wayland: set_resizable(false) forces compositor
-                                // to use our size. Stays false — compositor caches user-resize
-                                // and reverts on set_resizable(true).
-                                window.set_resizable(false);
-                                window.set_default_size(target_width, target_height);
-                            }
-                        }
-                        return;
+                use gtk::prelude::RootExt;
+                let display = RootExt::display(&window);
+                let Some(surface) = window.surface() else { return };
+                let Some(monitor) = display.monitor_at_surface(&surface) else { return };
+                let geometry = monitor.geometry();
+                let max_width = geometry.width() as f64 * window_scale;
+                let max_height = geometry.height() as f64 * window_scale;
+                // Scale video to fill window_scale % of monitor (both up and down)
+                let scale = (max_width / video_width as f64).min(max_height / video_height as f64);
+                let target_width = (video_width as f64 * scale).round() as i32;
+                let target_height = (video_height as f64 * scale).round() as i32;
+                println!("Window scaled to {}% of monitor {}x{}: video {}x{} -> window {}x{}",
+                         (window_scale * 100.0) as i32,
+                         geometry.width(), geometry.height(),
+                         video_width, video_height, target_width, target_height);
+                // Force resize on Wayland: set_resizable(false) forces compositor
+                // to use our size. Stays false — compositor caches user-resize
+                // and reverts on set_resizable(true).
+                window.set_resizable(false);
+                window.set_default_size(target_width, target_height);
+            }
+        });
+
+        // mpv cannot query the display refresh rate through the render API. Without it,
+        // display-sync modes (video-sync=display-resample, the default) silently fall back to
+        // audio sync. Tell mpv the refresh rate of the monitor the window is on.
+        let last_display_mhz: Rc<Cell<i32>> = Rc::new(Cell::new(0));
+        let update_display_fps: Rc<dyn Fn()> = Rc::new({
+            let window = window.clone();
+            let player = player.clone();
+            let last_display_mhz = last_display_mhz.clone();
+            move || {
+                use gtk::prelude::RootExt;
+                let Some(surface) = window.surface() else { return };
+                let Some(monitor) = RootExt::display(&window).monitor_at_surface(&surface) else { return };
+                let mhz = monitor.refresh_rate();
+                if mhz <= 0 || mhz == last_display_mhz.get() {
+                    return;
+                }
+                if let Ok(p) = player.try_borrow() {
+                    // Only once mpv exists (otherwise the value would be lost)
+                    if p.has_render_context() {
+                        let fps = format!("{:.3}", mhz as f64 / 1000.0);
+                        p.set_property_string("display-fps-override", &fps);
+                        last_display_mhz.set(mhz);
+                        println!("Display refresh rate for mpv: {} Hz", fps);
                     }
                 }
-
-                // No ffprobe data (DLNA streams) — delay 500ms to let MPV start loading,
-                // then poll with "2 consecutive matches" to ensure dimensions are stable
-                let player = player.clone();
-                let window = window.clone();
-                let resize_poll_timer_for_closure = resize_poll_timer.clone();
-                let resize_poll_timer_for_store = resize_poll_timer.clone();
-                let id = glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
-                    let resize_poll_timer = resize_poll_timer_for_closure.clone();
-                    let attempt = Rc::new(std::cell::Cell::new(0u32));
-                    let prev_dims: Rc<std::cell::Cell<Option<(i64, i64)>>> = Rc::new(std::cell::Cell::new(None));
-                    let player = player.clone();
-                    let window = window.clone();
-                    let resize_poll_timer_inner = resize_poll_timer.clone();
-                    let poll_id = glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
-                        let current = attempt.get();
-                        attempt.set(current + 1);
-
-                        if let Ok(p) = player.try_borrow() {
-                            if let (Some(w), Some(h)) = (p.get_video_width(), p.get_video_height()) {
-                                let dims = (w, h);
-                                if prev_dims.get() == Some(dims) {
-                                    // 2 consecutive polls agree — dimensions are stable
-                                    println!("Resize from MPV (stable after {} polls): {}x{}", current + 1, w, h);
-                                    use gtk::prelude::RootExt;
-                                    let display = RootExt::display(&window);
-                                    if let Some(surface) = window.surface() {
-                                        if let Some(monitor) = display.monitor_at_surface(&surface) {
-                                            let geometry = monitor.geometry();
-                                            let max_width = (geometry.width() as f64 * window_scale) as i32;
-                                            let max_height = (geometry.height() as f64 * window_scale) as i32;
-                                            let mut target_width = w as i32;
-                                            let mut target_height = h as i32;
-                                            let scale = (max_width as f64 / target_width as f64)
-                                                .min(max_height as f64 / target_height as f64);
-                                            target_width = (target_width as f64 * scale) as i32;
-                                            target_height = (target_height as f64 * scale) as i32;
-                                            println!("Window scaled to {}% of monitor {}x{}: video {}x{} -> window {}x{}",
-                                                     (window_scale * 100.0) as i32,
-                                                     geometry.width(), geometry.height(),
-                                                     w, h, target_width, target_height);
-                                            window.set_resizable(false);
-                                            window.set_default_size(target_width, target_height);
-                                        }
-                                    }
-                                    resize_poll_timer_inner.borrow_mut().take();
-                                    return glib::ControlFlow::Break;
-                                } else {
-                                    println!("Resize poll {}: got {}x{}, waiting for confirmation...", current + 1, w, h);
-                                    prev_dims.set(Some(dims));
-                                }
-                            }
-                        }
-
-                        if current >= 25 {
-                            // Give up after 5s — use last known dimensions if available
-                            if let Some((w, h)) = prev_dims.get() {
-                                println!("Resize from MPV (timeout, using last known): {}x{}", w, h);
-                                use gtk::prelude::RootExt;
-                                let display = RootExt::display(&window);
-                                if let Some(surface) = window.surface() {
-                                    if let Some(monitor) = display.monitor_at_surface(&surface) {
-                                        let geometry = monitor.geometry();
-                                        let max_width = (geometry.width() as f64 * window_scale) as i32;
-                                        let max_height = (geometry.height() as f64 * window_scale) as i32;
-                                        let scale = (max_width as f64 / w as f64)
-                                            .min(max_height as f64 / h as f64);
-                                        let target_width = (w as f64 * scale) as i32;
-                                        let target_height = (h as f64 * scale) as i32;
-                                        window.set_resizable(false);
-                                        window.set_default_size(target_width, target_height);
-                                    }
-                                }
-                            } else {
-                                println!("Warning: Could not get video dimensions after 5s");
-                            }
-                            resize_poll_timer_inner.borrow_mut().take();
-                            return glib::ControlFlow::Break;
-                        }
-                        glib::ControlFlow::Continue
-                    });
-                    *resize_poll_timer.borrow_mut() = Some(poll_id);
-                    glib::ControlFlow::Break
-                });
-                *resize_poll_timer_for_store.borrow_mut() = Some(id);
             }
         });
 
         // Function to update title from video metadata
         let title_label_ref: Rc<RefCell<Option<gtk::Label>>> = Rc::new(RefCell::new(None));
+        // Called on mpv's FileLoaded event, when media-title/filename are valid
         let update_title = {
             let player = player.clone();
             let title_label_ref = title_label_ref.clone();
             Rc::new(move || {
-                glib::timeout_add_local_once(std::time::Duration::from_millis(300), {
-                    let player = player.clone();
-                    let title_label_ref = title_label_ref.clone();
-                    move || {
-                        if let (Ok(p), Some(label)) = (player.try_borrow(), title_label_ref.borrow().as_ref()) {
-                            // Try to get media-title from metadata first
-                            let title = if let Some(media_title) = p.get_media_title() {
-                                // Check if media_title is just the filename (MPV default behavior)
-                                if let Some(filename) = p.get_filename() {
-                                    if media_title == filename {
-                                        // Strip extension from filename
-                                        std::path::Path::new(&filename)
-                                            .file_stem()
-                                            .and_then(|s| s.to_str())
-                                            .unwrap_or(&filename)
-                                            .to_string()
-                                    } else {
-                                        // Use explicit media-title from metadata
-                                        media_title
-                                    }
-                                } else {
-                                    media_title
-                                }
-                            } else if let Some(filename) = p.get_filename() {
-                                // Fallback to filename without extension
+                if let (Ok(p), Some(label)) = (player.try_borrow(), title_label_ref.borrow().as_ref()) {
+                    // Try to get media-title from metadata first
+                    let title = if let Some(media_title) = p.get_media_title() {
+                        // Check if media_title is just the filename (MPV default behavior)
+                        if let Some(filename) = p.get_filename() {
+                            if media_title == filename {
+                                // Strip extension from filename
                                 std::path::Path::new(&filename)
                                     .file_stem()
                                     .and_then(|s| s.to_str())
                                     .unwrap_or(&filename)
                                     .to_string()
                             } else {
-                                "MPVg Player".to_string()
-                            };
-
-                            label.set_text(&title);
+                                // Use explicit media-title from metadata (or forced DLNA title)
+                                media_title
+                            }
+                        } else {
+                            media_title
                         }
-                    }
-                });
+                    } else if let Some(filename) = p.get_filename() {
+                        // Fallback to filename without extension
+                        std::path::Path::new(&filename)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(&filename)
+                            .to_string()
+                    } else {
+                        "MPVg Player".to_string()
+                    };
+
+                    label.set_text(&title);
+                }
             })
         };
 
+        // Track menus are rebuilt from mpv's track-list (the single source of truth) whenever mpv
+        // reports TracksChanged: file loaded, external subtitle auto-loaded or added, file switched.
+        // Works the same for local files, network shares and DLNA streams (no ffprobe needed).
 
-        // Function to populate tracks from ffprobe metadata (faster, used for initial load)
-        let populate_tracks_from_metadata = Rc::new({
-            let player = player.clone();
-            let subtitle_box_ref = subtitle_box_ref.clone();
-            let subtitle_popover_ref = subtitle_popover_ref.clone();
-            let audio_box_ref = audio_box_ref.clone();
-            let audio_popover_ref = audio_popover_ref.clone();
-            let current_metadata = current_metadata.clone();
-
-            move || {
-                // Populate subtitle tracks from metadata
-                if let (Some(sub_box), Some(ref metadata)) = (subtitle_box_ref.borrow().as_ref(), current_metadata.borrow().as_ref()) {
-                    // Clear existing children
-                    while let Some(child) = sub_box.first_child() {
-                        sub_box.remove(&child);
-                    }
-
-                    // Add "Disabled" option first
-                    let sub_none_btn = gtk::CheckButton::new();
-                    let sub_none_label = gtk::Label::new(Some("Disabled"));
-                    let sub_none_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                    sub_none_box.append(&sub_none_btn);
-                    sub_none_box.append(&sub_none_label);
-                    sub_box.append(&sub_none_box);
-                    sub_none_btn.set_active(true); // Default to disabled
-
-                    let player_none = player.clone();
-                    sub_none_btn.connect_toggled(move |btn| {
-                        if btn.is_active() {
-                            if let Ok(mut p) = player_none.try_borrow_mut() {
-                                let _ = p.set_subtitle_track(0);
-                                println!("Subtitle disabled");
-                            }
-                            // CheckButton group automatically updates UI - no need to close popover
-                        }
-                    });
-
-                    if metadata.subtitle_tracks.is_empty() {
-                        let label = gtk::Label::new(Some("No subtitle tracks"));
-                        sub_box.append(&label);
-                    } else {
-                        for (mpv_track_id, track_info) in metadata.subtitle_tracks.iter().enumerate() {
-                            let track_btn = gtk::CheckButton::new();
-                            track_btn.set_group(Some(&sub_none_btn));
-
-                            // MPV track ID starts from 1 (not 0)
-                            let mpv_id = (mpv_track_id + 1) as i64;
-
-                            let track_label = if let Some(ref title) = track_info.title {
-                                format!("{}", title)
-                            } else if let Some(ref lang) = track_info.lang {
-                                format!("Track {} ({})", mpv_id, lang)
-                            } else {
-                                format!("Track {}", mpv_id)
-                            };
-
-                            let label = gtk::Label::new(Some(&track_label));
-                            let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                            hbox.append(&track_btn);
-                            hbox.append(&label);
-
-                            let player_clone = player.clone();
-                            track_btn.connect_toggled(move |btn| {
-                                if btn.is_active() {
-                                    if let Ok(mut p) = player_clone.try_borrow_mut() {
-                                        let _ = p.set_subtitle_track(mpv_id);
-                                        println!("Selected subtitle track: {} (MPV ID)", mpv_id);
-                                    }
-                                    // CheckButton group automatically updates UI - no need to close popover
-                                    // User will close it by clicking outside
-                                }
-                            });
-
-                            sub_box.append(&hbox);
-                        }
-                        println!("Loaded {} subtitle tracks from metadata", metadata.subtitle_tracks.len());
-                    }
-                    if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                        wrap_popover_content(sub_pop, sub_box, 450);
-                    }
-                }
-
-                // Populate audio tracks from metadata
-                if let (Some(audio_box), Some(ref metadata)) = (audio_box_ref.borrow().as_ref(), current_metadata.borrow().as_ref()) {
-                    // Clear existing children
-                    while let Some(child) = audio_box.first_child() {
-                        audio_box.remove(&child);
-                    }
-
-                    if metadata.audio_tracks.is_empty() {
-                        let label = gtk::Label::new(Some("No audio tracks"));
-                        audio_box.append(&label);
-                    } else {
-                        // Hidden anchor button to ensure radio button style
-                        let group_anchor = gtk::CheckButton::new();
-
-                        for (mpv_track_id, track_info) in metadata.audio_tracks.iter().enumerate() {
-                            let track_btn = gtk::CheckButton::new();
-                            track_btn.set_group(Some(&group_anchor));
-
-                            // MPV track ID starts from 1 (not 0)
-                            let mpv_id = (mpv_track_id + 1) as i64;
-
-                            // Select first audio track by default
-                            if mpv_track_id == 0 {
-                                track_btn.set_active(true);
-                            }
-
-                            let track_label = if let Some(ref title) = track_info.title {
-                                format!("{}", title)
-                            } else if let Some(ref lang) = track_info.lang {
-                                format!("Track {} ({})", mpv_id, lang)
-                            } else {
-                                format!("Track {}", mpv_id)
-                            };
-
-                            let label = gtk::Label::new(Some(&track_label));
-                            let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                            hbox.append(&track_btn);
-                            hbox.append(&label);
-
-                            let player_clone = player.clone();
-                            track_btn.connect_toggled(move |btn| {
-                                if btn.is_active() {
-                                    if let Ok(mut p) = player_clone.try_borrow_mut() {
-                                        let _ = p.set_audio_track(mpv_id);
-                                        println!("Selected audio track: {} (MPV ID)", mpv_id);
-                                    }
-                                    // CheckButton group automatically updates UI - no need to close popover
-                                }
-                            });
-
-                            audio_box.append(&hbox);
-                        }
-                        println!("Loaded {} audio tracks from metadata", metadata.audio_tracks.len());
-                    }
-                    if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                        wrap_popover_content(aud_pop, audio_box, 450);
-                    }
-                }
+        let track_label_text = |track: &super::player_wrapper::Track| -> String {
+            // External file: mpv's title is just the leftover of the file name (e.g. "srt"),
+            // the file name itself is more useful
+            if let Some(file) = &track.external_filename {
+                let ext = file.rsplit('.').next().unwrap_or("");
+                let title = track.title.as_deref().filter(|t| !t.eq_ignore_ascii_case(ext) && !t.is_empty());
+                return match (title, &track.lang) {
+                    (Some(t), _) => format!("{} ({})", t, file),
+                    (None, Some(lang)) => format!("{} ({})", file, lang),
+                    (None, None) => file.clone(),
+                };
             }
-        });
+            match (&track.title, &track.lang) {
+                (Some(title), Some(lang)) => format!("{} ({})", title, lang),
+                (Some(title), None) => title.clone(),
+                (None, Some(lang)) => format!("Track {} ({})", track.id, lang),
+                (None, None) => format!("Track {}", track.id),
+            }
+        };
 
-        // Function to populate subtitle tracks from MPV (fallback for Open button scenario)
         let populate_subtitle_tracks = Rc::new({
             let player = player.clone();
+            let has_video = has_video.clone();
             let subtitle_box_ref = subtitle_box_ref.clone();
             let subtitle_popover_ref = subtitle_popover_ref.clone();
             let window = window.clone();
 
             move || {
-                // Delay 200ms to allow MPV to fully load track info
-                glib::timeout_add_local_once(std::time::Duration::from_millis(200), {
-                    let player = player.clone();
-                    let subtitle_box_ref = subtitle_box_ref.clone();
-                    let subtitle_popover_ref = subtitle_popover_ref.clone();
-                    let window = window.clone();
+                let Some(sub_box) = subtitle_box_ref.borrow().clone() else { return };
+                let Ok(p) = player.try_borrow() else {
+                    eprintln!("populate_subtitle_tracks: player busy");
+                    return;
+                };
+                // Clear all existing children
+                while let Some(child) = sub_box.first_child() {
+                    sub_box.remove(&child);
+                }
 
-                    move || {
-                        if let (Ok(p), Some(sub_box)) = (player.try_borrow(), subtitle_box_ref.borrow().as_ref()) {
-                            // Clear all existing children
-                            while let Some(child) = sub_box.first_child() {
-                                sub_box.remove(&child);
-                            }
+                if !*has_video.borrow() {
+                    // No video: only placeholder (Load needs a video to attach to)
+                    sub_box.append(&gtk::Label::new(Some("No subtitle tracks")));
+                    if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
+                        wrap_popover_content(sub_pop, &sub_box, 450);
+                    }
+                    return;
+                }
 
-                            // Add "Disabled" option first
-                            let sub_none_btn = gtk::CheckButton::new();
-                            let sub_none_label = gtk::Label::new(Some("Disabled"));
-                            let sub_none_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                            sub_none_box.append(&sub_none_btn);
-                            sub_none_box.append(&sub_none_label);
-                            sub_box.append(&sub_none_box);
+                // "Disabled" option first
+                let sub_none_btn = gtk::CheckButton::new();
+                let sub_none_label = gtk::Label::new(Some("Disabled"));
+                let sub_none_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                sub_none_box.append(&sub_none_btn);
+                sub_none_box.append(&sub_none_label);
+                sub_box.append(&sub_none_box);
 
-                            let subtitle_tracks = p.get_subtitle_tracks();
-                            let current_sub = p.get_subtitle_track();
+                let subtitle_tracks = p.get_subtitle_tracks();
+                let current_sub = p.get_subtitle_track();
+                drop(p);
 
-                            // Set "Disabled" active if no subtitle is selected
-                            sub_none_btn.set_active(current_sub == 0 || current_sub == -1);
-
-                            let player_none = player.clone();
-                            sub_none_btn.connect_toggled(move |btn| {
-                                if btn.is_active() {
-                                    if let Ok(mut p) = player_none.try_borrow_mut() {
-                                        let _ = p.set_subtitle_track(0);
-                                        println!("Subtitle disabled");
-                                    }
-                                }
-                            });
-
-                            // Separator before Load button
-                            let sep1 = gtk::Separator::new(gtk::Orientation::Horizontal);
-                            sub_box.append(&sep1);
-
-                            // Load Subtitle File button
-                            let load_sub_btn = gtk::Button::new();
-                            let load_sub_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                            let load_sub_icon = gtk::Image::from_icon_name("document-open-symbolic");
-                            let load_sub_label = gtk::Label::new(Some("Load"));
-                            load_sub_hbox.append(&load_sub_icon);
-                            load_sub_hbox.append(&load_sub_label);
-                            load_sub_btn.set_child(Some(&load_sub_hbox));
-                            load_sub_btn.add_css_class("flat");
-                            sub_box.append(&load_sub_btn);
-
-                            load_sub_btn.connect_clicked({
-                                let player = player.clone();
-                                let subtitle_box_ref = subtitle_box_ref.clone();
-                                let window = window.clone();
-                                move |_| {
-                                    let file_dialog = gtk::FileDialog::new();
-                                    file_dialog.set_title("Select Subtitle File");
-
-                                    let filter = gtk::FileFilter::new();
-                                    filter.set_name(Some("Subtitle Files"));
-                                    filter.add_pattern("*.srt");
-                                    filter.add_pattern("*.ass");
-                                    filter.add_pattern("*.ssa");
-                                    filter.add_pattern("*.vtt");
-                                    filter.add_pattern("*.sub");
-
-                                    let filters = gio::ListStore::new::<gtk::FileFilter>();
-                                    filters.append(&filter);
-                                    file_dialog.set_filters(Some(&filters));
-
-                                    file_dialog.open(Some(&window), gio::Cancellable::NONE, {
-                                        let player = player.clone();
-                                        let subtitle_box_ref = subtitle_box_ref.clone();
-                                        let window = window.clone();
-                                        move |result| {
-                                            if let Ok(file) = result {
-                                                if let Some(path) = file.path() {
-                                                    let path_str = path.to_string_lossy().to_string();
-                                                    println!("Loading subtitle file: {}", path_str);
-
-                                                    match player.try_borrow_mut() {
-                                                        Ok(mut p) => {
-                                                            if let Err(e) = p.add_subtitle_file(&path_str) {
-                                                                eprintln!("Failed to add subtitle: {:?}", e);
-                                                                return;
-                                                            }
-                                                            drop(p);
-
-                                                            // Refresh subtitle tracks after 500ms
-                                                            glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
-                                                                let player = player.clone();
-                                                                let subtitle_box_ref = subtitle_box_ref.clone();
-                                                                let window = window.clone();
-                                                                move || {
-                                                                    // Inline re-populate (same logic)
-                                                                    if let (Ok(p), Some(sub_box)) = (player.try_borrow(), subtitle_box_ref.borrow().as_ref()) {
-                                                                        while let Some(child) = sub_box.first_child() {
-                                                                            sub_box.remove(&child);
-                                                                        }
-                                                                        // Re-create Disabled option
-                                                                        let sub_none_btn = gtk::CheckButton::new();
-                                                                        let sub_none_label = gtk::Label::new(Some("Disabled"));
-                                                                        let sub_none_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                                                                        sub_none_box.append(&sub_none_btn);
-                                                                        sub_none_box.append(&sub_none_label);
-                                                                        sub_box.append(&sub_none_box);
-                                                                        let current_sub = p.get_subtitle_track();
-                                                                        sub_none_btn.set_active(current_sub == 0 || current_sub == -1);
-                                                                        let player_none = player.clone();
-                                                                        sub_none_btn.connect_toggled(move |btn| {
-                                                                            if btn.is_active() {
-                                                                                if let Ok(mut p) = player_none.try_borrow_mut() {
-                                                                                    let _ = p.set_subtitle_track(0);
-                                                                                }
-                                                                            }
-                                                                        });
-                                                                        // Separator + Load button
-                                                                        let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
-                                                                        sub_box.append(&sep);
-                                                                        let btn = gtk::Button::new();
-                                                                        let bx = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                                                                        bx.append(&gtk::Image::from_icon_name("document-open-symbolic"));
-                                                                        bx.append(&gtk::Label::new(Some("Load")));
-                                                                        btn.set_child(Some(&bx));
-                                                                        btn.add_css_class("flat");
-                                                                        // Re-wire load button (simple: just print message since recursive is complex)
-                                                                        btn.connect_clicked({
-                                                                            let player = player.clone();
-                                                                            let window = window.clone();
-                                                                            move |_| {
-                                                                                let file_dialog = gtk::FileDialog::new();
-                                                                                file_dialog.set_title("Select Subtitle File");
-                                                                                let filter = gtk::FileFilter::new();
-                                                                                filter.set_name(Some("Subtitle Files"));
-                                                                                filter.add_pattern("*.srt");
-                                                                                filter.add_pattern("*.ass");
-                                                                                filter.add_pattern("*.ssa");
-                                                                                filter.add_pattern("*.vtt");
-                                                                                filter.add_pattern("*.sub");
-                                                                                let filters = gio::ListStore::new::<gtk::FileFilter>();
-                                                                                filters.append(&filter);
-                                                                                file_dialog.set_filters(Some(&filters));
-                                                                                file_dialog.open(Some(&window), gio::Cancellable::NONE, {
-                                                                                    let player = player.clone();
-                                                                                    move |result| {
-                                                                                        if let Ok(file) = result {
-                                                                                            if let Some(path) = file.path() {
-                                                                                                if let Ok(mut p) = player.try_borrow_mut() {
-                                                                                                    let _ = p.add_subtitle_file(&path.to_string_lossy());
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                });
-                                                                            }
-                                                                        });
-                                                                        sub_box.append(&btn);
-                                                                        // Separator + tracks
-                                                                        let sep2 = gtk::Separator::new(gtk::Orientation::Horizontal);
-                                                                        sub_box.append(&sep2);
-                                                                        for track in p.get_subtitle_tracks() {
-                                                                            let track_btn = gtk::CheckButton::new();
-                                                                            track_btn.set_group(Some(&sub_none_btn));
-                                                                            track_btn.set_active(track.selected);
-                                                                            let track_label = if let Some(title) = &track.title {
-                                                                                title.clone()
-                                                                            } else if let Some(lang) = &track.lang {
-                                                                                format!("Track {} ({})", track.id, lang)
-                                                                            } else {
-                                                                                format!("Track {}", track.id)
-                                                                            };
-                                                                            let label = gtk::Label::new(Some(&track_label));
-                                                                            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                                                                            label.set_max_width_chars(15);
-                                                                            label.set_xalign(0.0);
-                                                                            let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                                                                            hbox.append(&track_btn);
-                                                                            hbox.append(&label);
-                                                                            let player_clone = player.clone();
-                                                                            let track_id = track.id;
-                                                                            track_btn.connect_toggled(move |btn| {
-                                                                                if btn.is_active() {
-                                                                                    if let Ok(mut p) = player_clone.try_borrow_mut() {
-                                                                                        let _ = p.set_subtitle_track(track_id);
-                                                                                    }
-                                                                                }
-                                                                            });
-                                                                            sub_box.append(&hbox);
-                                                                        }
-                                                                    }
-                                                                }
-                                                            });
-                                                        }
-                                                        Err(_) => {
-                                                            eprintln!("Could not borrow player for subtitle add");
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    });
-                                }
-                            });
-
-                            // Separator before tracks
-                            let sep2 = gtk::Separator::new(gtk::Orientation::Horizontal);
-                            sub_box.append(&sep2);
-
-                            let track_count = subtitle_tracks.len();
-                            if track_count == 0 {
-                                let label = gtk::Label::new(Some("No subtitle tracks"));
-                                sub_box.append(&label);
-                            } else {
-                                for track in subtitle_tracks {
-                                    let track_btn = gtk::CheckButton::new();
-                                    track_btn.set_group(Some(&sub_none_btn));
-                                    track_btn.set_active(track.selected);
-
-                                    let track_label = if let Some(title) = &track.title {
-                                        format!("{}", title)
-                                    } else if let Some(lang) = &track.lang {
-                                        format!("Track {} ({})", track.id, lang)
-                                    } else {
-                                        format!("Track {}", track.id)
-                                    };
-
-                                    let label = gtk::Label::new(Some(&track_label));
-                                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                                    label.set_max_width_chars(15);
-                                    label.set_xalign(0.0);
-                                    let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                                    hbox.append(&track_btn);
-                                    hbox.append(&label);
-
-                                    let player_clone = player.clone();
-                                    let track_id = track.id;
-                                    track_btn.connect_toggled(move |btn| {
-                                        if btn.is_active() {
-                                            if let Ok(mut p) = player_clone.try_borrow_mut() {
-                                                let _ = p.set_subtitle_track(track_id);
-                                                println!("Subtitle track {} selected", track_id);
-                                            }
-                                        }
-                                    });
-
-                                    sub_box.append(&hbox);
-                                }
-
-                                println!("Loaded {} subtitle tracks", track_count);
-                            }
-                            if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                                wrap_popover_content(sub_pop, sub_box, 450);
-                            }
+                // Set active BEFORE connecting the handler (don't send a command to mpv)
+                sub_none_btn.set_active(current_sub <= 0);
+                let player_none = player.clone();
+                sub_none_btn.connect_toggled(move |btn| {
+                    if btn.is_active() {
+                        if let Ok(mut p) = player_none.try_borrow_mut() {
+                            let _ = p.set_subtitle_track(0);
+                            println!("Subtitle disabled");
                         }
                     }
                 });
+
+                // Separator + Load button (external subtitle file)
+                sub_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                let load_sub_btn = gtk::Button::new();
+                let load_sub_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                load_sub_hbox.append(&gtk::Image::from_icon_name("document-open-symbolic"));
+                load_sub_hbox.append(&gtk::Label::new(Some("Load")));
+                load_sub_btn.set_child(Some(&load_sub_hbox));
+                load_sub_btn.add_css_class("flat");
+                sub_box.append(&load_sub_btn);
+
+                load_sub_btn.connect_clicked({
+                    let player = player.clone();
+                    let window = window.clone();
+                    move |_| {
+                        let file_dialog = gtk::FileDialog::new();
+                        file_dialog.set_title("Select Subtitle File");
+
+                        let filter = gtk::FileFilter::new();
+                        filter.set_name(Some("Subtitle Files"));
+                        for pattern in ["*.srt", "*.ass", "*.ssa", "*.vtt", "*.sub"] {
+                            filter.add_pattern(pattern);
+                        }
+                        let filters = gio::ListStore::new::<gtk::FileFilter>();
+                        filters.append(&filter);
+                        file_dialog.set_filters(Some(&filters));
+
+                        file_dialog.open(Some(&window), gio::Cancellable::NONE, {
+                            let player = player.clone();
+                            move |result| {
+                                let Ok(file) = result else { return };
+                                let Some(path) = file.path() else { return };
+                                let path_str = path.to_string_lossy().to_string();
+                                println!("Loading subtitle file: {}", path_str);
+                                match player.try_borrow_mut() {
+                                    // Menu refreshes itself on mpv's TracksChanged event
+                                    Ok(mut p) => {
+                                        if let Err(e) = p.add_subtitle_file(&path_str) {
+                                            eprintln!("Failed to add subtitle: {:?}", e);
+                                        }
+                                    }
+                                    Err(_) => eprintln!("Could not borrow player for subtitle add"),
+                                }
+                            }
+                        });
+                    }
+                });
+
+                // Separator before tracks
+                sub_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+                if subtitle_tracks.is_empty() {
+                    sub_box.append(&gtk::Label::new(Some("No subtitle tracks")));
+                } else {
+                    for track in &subtitle_tracks {
+                        let track_btn = gtk::CheckButton::new();
+                        track_btn.set_group(Some(&sub_none_btn));
+                        track_btn.set_active(track.selected);
+
+                        let label = gtk::Label::new(Some(&track_label_text(track)));
+                        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                        label.set_max_width_chars(15);
+                        label.set_xalign(0.0);
+                        let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                        hbox.append(&track_btn);
+                        hbox.append(&label);
+
+                        let player_clone = player.clone();
+                        let track_id = track.id;
+                        track_btn.connect_toggled(move |btn| {
+                            if btn.is_active() {
+                                if let Ok(mut p) = player_clone.try_borrow_mut() {
+                                    let _ = p.set_subtitle_track(track_id);
+                                    println!("Subtitle track {} selected", track_id);
+                                }
+                            }
+                        });
+
+                        sub_box.append(&hbox);
+                    }
+                }
+                println!("Populated {} subtitle tracks from MPV", subtitle_tracks.len());
+                if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
+                    wrap_popover_content(sub_pop, &sub_box, 450);
+                }
             }
         });
 
-        // Populate audio tracks from MPV (for DLNA streams without ffprobe metadata)
         let populate_audio_tracks = Rc::new({
             let player = player.clone();
+            let has_video = has_video.clone();
             let audio_box_ref = audio_box_ref.clone();
             let audio_popover_ref = audio_popover_ref.clone();
 
             move || {
-                // Delay 200ms to allow MPV to fully load track info
-                glib::timeout_add_local_once(std::time::Duration::from_millis(200), {
-                    let player = player.clone();
-                    let audio_box_ref = audio_box_ref.clone();
-                    let audio_popover_ref = audio_popover_ref.clone();
+                let Some(audio_box) = audio_box_ref.borrow().clone() else { return };
+                let Ok(p) = player.try_borrow() else {
+                    eprintln!("populate_audio_tracks: player busy");
+                    return;
+                };
+                // Clear existing children
+                while let Some(child) = audio_box.first_child() {
+                    audio_box.remove(&child);
+                }
 
-                    move || {
-                        if let (Ok(p), Some(audio_box)) = (player.try_borrow(), audio_box_ref.borrow().as_ref()) {
-                            // Clear existing children
-                            while let Some(child) = audio_box.first_child() {
-                                audio_box.remove(&child);
-                            }
+                let audio_tracks = if *has_video.borrow() { p.get_audio_tracks() } else { Vec::new() };
+                drop(p);
 
-                            let audio_tracks = p.get_audio_tracks();
-                            let _current_audio = p.get_audio_track();
+                if audio_tracks.is_empty() {
+                    audio_box.append(&gtk::Label::new(Some("No audio tracks")));
+                } else {
+                    // Hidden anchor button to ensure radio button style
+                    let group_anchor = gtk::CheckButton::new();
 
-                            let track_count = audio_tracks.len();
-                            if track_count == 0 {
-                                let label = gtk::Label::new(Some("No audio tracks"));
-                                audio_box.append(&label);
-                            } else {
-                                // Hidden anchor button to ensure radio button style
-                                let group_anchor = gtk::CheckButton::new();
+                    for track in &audio_tracks {
+                        let track_btn = gtk::CheckButton::new();
+                        track_btn.set_group(Some(&group_anchor));
+                        // Set active BEFORE connecting the handler (don't send a command to mpv)
+                        track_btn.set_active(track.selected);
 
-                                for track in audio_tracks {
-                                    let track_btn = gtk::CheckButton::new();
-                                    track_btn.set_group(Some(&group_anchor));
+                        let label = gtk::Label::new(Some(&track_label_text(track)));
+                        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                        label.set_max_width_chars(30);
+                        label.set_xalign(0.0);
+                        let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                        hbox.append(&track_btn);
+                        hbox.append(&label);
 
-                                    track_btn.set_active(track.selected);
-
-                                    let track_label = if let Some(title) = &track.title {
-                                        format!("{}", title)
-                                    } else if let Some(lang) = &track.lang {
-                                        format!("Track {} ({})", track.id, lang)
-                                    } else {
-                                        format!("Track {}", track.id)
-                                    };
-
-                                    let label = gtk::Label::new(Some(&track_label));
-                                    let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                                    hbox.append(&track_btn);
-                                    hbox.append(&label);
-
-                                    let player_clone = player.clone();
-                                    let track_id = track.id;
-                                    track_btn.connect_toggled(move |btn| {
-                                        if btn.is_active() {
-                                            if let Ok(mut p) = player_clone.try_borrow_mut() {
-                                                let _ = p.set_audio_track(track_id);
-                                                println!("Audio track {} selected", track_id);
-                                            }
-                                        }
-                                    });
-
-                                    audio_box.append(&hbox);
+                        let player_clone = player.clone();
+                        let track_id = track.id;
+                        track_btn.connect_toggled(move |btn| {
+                            if btn.is_active() {
+                                if let Ok(mut p) = player_clone.try_borrow_mut() {
+                                    let _ = p.set_audio_track(track_id);
+                                    println!("Audio track {} selected", track_id);
                                 }
+                            }
+                        });
 
-                                println!("Populated {} audio tracks from MPV", track_count);
-                            }
-                            if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                                wrap_popover_content(aud_pop, audio_box, 450);
-                            }
-                        }
+                        audio_box.append(&hbox);
                     }
-                });
+                }
+                println!("Populated {} audio tracks from MPV", audio_tracks.len());
+                if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
+                    wrap_popover_content(aud_pop, &audio_box, 450);
+                }
             }
         });
 
@@ -1197,6 +819,90 @@ pub fn run() -> gtk::glib::ExitCode {
         video_widget.set_auto_render(false); // Manual render to save memory
         video_widget.set_has_depth_buffer(false);
         video_widget.set_has_stencil_buffer(false);
+
+        // Load generation counters: each successful loadfile increments `load_generation`,
+        // each mpv StartFile event increments `started_generation`. An error event only
+        // resets the UI if it belongs to the most recent load (not to a file the user
+        // already replaced by clicking another one).
+        let load_generation: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        let started_generation: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        // What was last passed to start_playback (mpv clears `path` before reporting an error)
+        let current_source: Rc<RefCell<Option<(String, Option<String>)>>> = Rc::new(RefCell::new(None));
+        // Toast overlay for user-visible messages (playback errors, missing files).
+        // Becomes the window content (wrapping main_overlay) further below.
+        let toast_overlay = adw::ToastOverlay::new();
+        // Error toast currently shown — dismissed when the next file starts
+        let error_toast: Rc<RefCell<Option<adw::Toast>>> = Rc::new(RefCell::new(None));
+        // Diagnostics: number of GLArea render callbacks (MPVG_DEBUG_SNAPSHOT_DIR)
+        let render_count: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+
+        // Single entry point for playing anything (local file, network share, DLNA URL).
+        // Everything that depends on the file being opened (title, tracks, window size,
+        // errors) is handled when mpv reports the corresponding event.
+        //   source:        path or URL
+        //   title:         display title override (DLNA item title), None for files
+        //   add_to_recent: remember in Recent (local files only)
+        let start_playback: Rc<dyn Fn(&str, Option<&str>, bool) -> bool> = Rc::new({
+            let player = player.clone();
+            let video_widget = video_widget.clone();
+            let has_video = has_video.clone();
+            let pending_video_show = pending_video_show.clone();
+            let config = config.clone();
+            let resize_pending = resize_pending.clone();
+            let resize_debounce_timer = resize_debounce_timer.clone();
+            let load_generation = load_generation.clone();
+            let current_source = current_source.clone();
+            let error_toast = error_toast.clone();
+            move |source: &str, title: Option<&str>, add_to_recent: bool| -> bool {
+                println!("start_playback: {} (title: {:?})", source, title);
+                if let Some(toast) = error_toast.borrow_mut().take() {
+                    toast.dismiss();
+                }
+
+                // GLArea must be realized (mpv render context) before loading
+                if !video_widget.is_realized() {
+                    println!("Forcing GLArea realize...");
+                    video_widget.realize();
+                    let main_context = glib::MainContext::default();
+                    for _ in 0..5 {
+                        main_context.iteration(false);
+                    }
+                }
+
+                // A resize scheduled for the previous file must not apply to this one
+                if let Some(id) = resize_debounce_timer.borrow_mut().take() {
+                    id.remove();
+                }
+
+                match player.try_borrow_mut() {
+                    Ok(mut p) => {
+                        if let Err(e) = p.load_file(source, title) {
+                            eprintln!("Failed to load {}: {:?}", source, e);
+                            return false;
+                        }
+                    }
+                    Err(_) => {
+                        eprintln!("Could not borrow player to load {}", source);
+                        return false;
+                    }
+                }
+
+                load_generation.set(load_generation.get() + 1);
+                *current_source.borrow_mut() = Some((source.to_string(), title.map(|t| t.to_string())));
+                *has_video.borrow_mut() = true;
+                // Show video widget when the first frame is ready
+                pending_video_show.set(true);
+                // Resize window once mpv knows the display size
+                resize_pending.set(true);
+
+                // Recent is for local files only (URLs are server-dependent)
+                if add_to_recent && !source.contains("://") {
+                    config.borrow_mut().add_recent_file(source.to_string());
+                    let _ = config.borrow().save();
+                }
+                true
+            }
+        });
 
         // Double-click on video to toggle fullscreen
         let video_double_click = gtk::GestureClick::new();
@@ -1389,14 +1095,9 @@ pub fn run() -> gtk::glib::ExitCode {
             let video_widget_weak = video_widget.downgrade();
             let realize_called = realize_called.clone();
             let file_to_open = file_to_open.clone();
-            let has_video = has_video.clone();
             let pending_video_show = pending_video_show.clone();
             let video_stack = video_stack.clone();
-            let video_metadata = video_metadata.clone();
-            let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
-            let current_metadata = current_metadata.clone();
-            let update_title = update_title.clone();
+            let start_playback = start_playback.clone();
             let config = config.clone();
             move |widget| {
                 if *realize_called.borrow() {
@@ -1417,22 +1118,25 @@ pub fn run() -> gtk::glib::ExitCode {
                 // Apply save-position-on-quit from config
                 p.set_save_position_on_quit(config.borrow().save_position_on_quit);
 
-                // Render update: atomic flag + high-priority idle check (like Ecotube)
+                // Render update: mpv's update callback (any thread) only sets an atomic flag.
+                // The main loop checks it every 4ms and queues a GLArea render only when mpv
+                // really has a new frame (MPV_RENDER_UPDATE_FRAME) — same as Celluloid.
                 let needs_render = Arc::new(AtomicBool::new(false));
 
-                // Poll atomic flag every 4ms (effectively immediate while keeping CPU low)
-                // This is much faster than 16ms and close to Ecotube's g_idle_add approach
                 glib::timeout_add_local(std::time::Duration::from_millis(4), {
                     let video_widget_weak = video_widget_weak.clone();
                     let needs_render = needs_render.clone();
                     let pending_video_show = pending_video_show.clone();
                     let video_stack = video_stack.clone();
+                    let player = player.clone();
                     move || {
-                        if video_widget_weak.upgrade().is_none() {
+                        let Some(video_widget) = video_widget_weak.upgrade() else {
                             return glib::ControlFlow::Break;
-                        }
+                        };
                         if needs_render.swap(false, Ordering::Relaxed) {
-                            if let Some(video_widget) = video_widget_weak.upgrade() {
+                            // If the player is busy, render anyway (rendering an unchanged frame is harmless)
+                            let new_frame = player.try_borrow().map(|p| p.has_new_frame()).unwrap_or(true);
+                            if new_frame {
                                 // Show video widget on first frame after load
                                 if pending_video_show.get() {
                                     pending_video_show.set(false);
@@ -1456,90 +1160,41 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 println!("MpvWrapper + GL initialized successfully");
 
-                // Drop the mutable borrow before scheduling idle callback
+                // Drop the mutable borrow before scheduling the auto-load
                 drop(p);
 
-                // Auto-load file if opened via double-click
-                // Use idle_add to ensure everything is properly initialized
-                let path_to_load = file_to_open.borrow().clone(); // Clone and drop borrow immediately
-                if let Some(path_clone) = path_to_load {
-                    let player = player.clone();
-                    let has_video = has_video.clone();
-                    let pending_video_show = pending_video_show.clone();
-                    let _widget = widget.clone();
-
-                    println!("Scheduling auto-load for: {}", path_clone);
-
+                // Auto-load file if opened via double-click / command line
+                let path_to_load = file_to_open.borrow_mut().take();
+                if let Some(path) = path_to_load {
+                    println!("Scheduling auto-load for: {}", path);
                     // Delay file loading to let GL context and VAAPI stabilize after realize
                     // (idle_add fires too soon — causes SIGSEGV in Mesa VAAPI on some drivers)
-                    glib::timeout_add_local_once(std::time::Duration::from_millis(500), {
-                        let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-                        let schedule_subtitle_populate = schedule_subtitle_populate.clone();
-                        let current_metadata = current_metadata.clone();
-                        let video_metadata = video_metadata.clone();
-                        let update_title = update_title.clone();
-                        let config = config.clone();
-                        let pending_video_show = pending_video_show.clone();
-                        move || {
-                        // Copy metadata from app-level storage to window-level storage
-                        if let Some(metadata) = video_metadata.borrow().clone() {
-                            *current_metadata.borrow_mut() = Some(metadata);
-                        }
-
-                        println!("Auto-loading file from double-click: {}", path_clone);
-
-                        if let Ok(mut p) = player.try_borrow_mut() {
-                            if let Err(e) = p.load_file(&path_clone) {
-                                eprintln!("Failed to auto-load file: {:?}", e);
-                            } else {
-                                // Video loaded successfully
-                                *has_video.borrow_mut() = true;
-                                pending_video_show.set(true);
-                                println!("File auto-loaded successfully!");
-
-                                // Drop mutable borrow before calling other functions
-                                drop(p);
-
-                                // Add to recent files
-                                config.borrow_mut().add_recent_file(path_clone.clone());
-                                let _ = config.borrow().save();
-
-                                // NOTE: No need to resize window - already sized correctly via ffprobe before window creation
-
-                                // Update title from metadata
-                                update_title();
-
-                                // Populate audio and subtitle tracks from metadata (fast, embedded only)
-                                populate_tracks_from_metadata();
-
-                                // After MPV loads, also populate from MPV to include external subtitles
-                                // Small delay to let MPV scan for external subtitle files
-                                schedule_subtitle_populate(500);
-
-                            }
-                        }
-                        }
+                    let start_playback = start_playback.clone();
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+                        start_playback(&path, None, true);
                     });
-
-                    // Clear the file_to_open so it doesn't load again
-                    *file_to_open.borrow_mut() = None;
                 }
             }
         });
 
-        // Resize callback - queue render when size changes
-        video_widget.connect_resize({
-            let video_widget = video_widget.clone();
-            move |_, _width, _height| {
-                video_widget.queue_render();
-            }
-        });
+        // Diagnostics (MPVG_DEBUG_SNAPSHOT_DIR): save the next rendered video frame (glReadPixels)
+        let debug_frame_request: Rc<RefCell<Option<std::path::PathBuf>>> = Rc::new(RefCell::new(None));
 
-        // Render callback - simplified with MpvWrapper
+        // Diagnostics (MPVG_DEBUG_STATS): time spent inside mpv render on the main thread
+        let render_time_total: Rc<Cell<f64>> = Rc::new(Cell::new(0.0));
+        let render_time_max: Rc<Cell<f64>> = Rc::new(Cell::new(0.0));
+        let debug_stats = std::env::var("MPVG_DEBUG_STATS").is_ok();
+
+        // Render callback
         video_widget.connect_render({
             let player = player.clone();
             let has_video = has_video.clone();
+            let render_count = render_count.clone();
+            let render_time_total = render_time_total.clone();
+            let render_time_max = render_time_max.clone();
+            let debug_frame_request = debug_frame_request.clone();
             move |widget, _context| {
+                render_count.set(render_count.get() + 1);
                 let width = widget.width();
                 let height = widget.height();
 
@@ -1557,33 +1212,98 @@ pub fn run() -> gtk::glib::ExitCode {
                     return glib::Propagation::Stop;
                 }
 
+                // Same buffer size GtkGLArea allocates (integer scale factor)
                 let scale = widget.scale_factor();
                 let fb_width = width * scale;
                 let fb_height = height * scale;
 
+                // GtkGLArea's framebuffer (mpv renders into it)
+                let mut gtk_fbo: i32 = 0;
+                unsafe { gl::GetIntegerv(gl::FRAMEBUFFER_BINDING, &mut gtk_fbo); }
+
                 match player.try_borrow_mut() {
                     Ok(mut p) => {
                         if p.has_render_context() {
+                            let t = std::time::Instant::now();
                             let _ = p.render_opengl(widget, fb_width, fb_height);
+                            let ms = t.elapsed().as_secs_f64() * 1000.0;
+                            render_time_total.set(render_time_total.get() + ms);
+                            if ms > render_time_max.get() {
+                                render_time_max.set(ms);
+                            }
                         }
                     }
-                    Err(_) => {}
+                    Err(_) => eprintln!("render: player busy, frame skipped"),
+                }
+
+                if let Some(path) = debug_frame_request.borrow_mut().take() {
+                    // Read back exactly what mpv drew into GtkGLArea's framebuffer
+                    let (w, h) = (fb_width as usize, fb_height as usize);
+                    let mut pixels = vec![0u8; w * h * 4];
+                    unsafe {
+                        let mut read_fbo: i32 = 0;
+                        gl::GetIntegerv(gl::READ_FRAMEBUFFER_BINDING, &mut read_fbo);
+                        gl::BindFramebuffer(gl::READ_FRAMEBUFFER, gtk_fbo as u32);
+                        gl::PixelStorei(gl::PACK_ALIGNMENT, 1);
+                        gl::ReadPixels(0, 0, fb_width, fb_height, gl::RGBA, gl::UNSIGNED_BYTE,
+                                       pixels.as_mut_ptr() as *mut std::ffi::c_void);
+                        let err = gl::GetError();
+                        println!("DEBUG readback: gtk fbo {} | read fbo after mpv {} | glGetError 0x{:x}", gtk_fbo, read_fbo, err);
+                    }
+                    // GL rows are bottom-up
+                    let mut flipped = vec![0u8; w * h * 4];
+                    for y in 0..h {
+                        flipped[y * w * 4..(y + 1) * w * 4]
+                            .copy_from_slice(&pixels[(h - 1 - y) * w * 4..(h - y) * w * 4]);
+                    }
+                    let transparent = flipped.chunks(4).filter(|px| px[3] == 0).count();
+                    // Opaque for viewing (GTK composites the GLArea as opaque video anyway)
+                    for px in flipped.chunks_mut(4) {
+                        px[3] = 255;
+                    }
+                    println!("DEBUG frame alpha: {}% transparent pixels", transparent * 100 / (w * h).max(1));
+                    let bytes = glib::Bytes::from_owned(flipped);
+                    let texture = gtk::gdk::MemoryTexture::new(fb_width, fb_height,
+                        gtk::gdk::MemoryFormat::R8g8b8a8, &bytes, w * 4);
+                    match texture.save_to_png(&path) {
+                        Ok(()) => println!("DEBUG frame {} ({}x{} framebuffer)", path.display(), fb_width, fb_height),
+                        Err(e) => eprintln!("DEBUG frame failed: {}", e),
+                    }
                 }
 
                 glib::Propagation::Stop
             }
         });
 
-        // Re-render when GLArea resizes (e.g., fullscreen toggle while paused)
-        video_widget.connect_resize({
-            let video_widget = video_widget.clone();
+        if debug_stats {
             let player = player.clone();
-            move |_, _, _| {
-                if let Ok(mut p) = player.try_borrow_mut() {
-                    p.request_render();
+            let render_count = render_count.clone();
+            let render_time_total = render_time_total.clone();
+            let render_time_max = render_time_max.clone();
+            let last_count = Cell::new(0u64);
+            glib::timeout_add_local(std::time::Duration::from_secs(5), move || {
+                let n = render_count.get() - last_count.get();
+                last_count.set(render_count.get());
+                if let Ok(p) = player.try_borrow() {
+                    let prop = |k: &str| p.get_property_string(k).unwrap_or_else(|| "-".into());
+                    println!("STATS 5s: renders {} ({:.1}/s) | render avg {:.2}ms max {:.2}ms | pos {} | drop {} dec-drop {} delayed {} mistimed {} | sync {} display-fps {} vsync-jitter {} | fps {} | hwdec {}",
+                             n, n as f64 / 5.0,
+                             if n > 0 { render_time_total.get() / n as f64 } else { 0.0 }, render_time_max.get(),
+                             prop("time-pos"), prop("frame-drop-count"), prop("decoder-frame-drop-count"),
+                             prop("vo-delayed-frame-count"), prop("mistimed-frame-count"),
+                             prop("video-sync"), prop("display-fps"), prop("vsync-jitter"),
+                             prop("estimated-vf-fps"), prop("hwdec-current"));
                 }
-                video_widget.queue_render();
-            }
+                render_time_total.set(0.0);
+                render_time_max.set(0.0);
+                glib::ControlFlow::Continue
+            });
+        }
+
+        // Re-render when GLArea resizes (e.g., fullscreen toggle while paused).
+        // The render callback always draws, so the last frame is redrawn at the new size.
+        video_widget.connect_resize(|widget, _, _| {
+            widget.queue_render();
         });
 
         // FLOATING OSD HEADER BAR
@@ -1638,34 +1358,13 @@ pub fn run() -> gtk::glib::ExitCode {
         // Load button click handler — opens FileDialog
         open_load_btn.connect_clicked({
             let window = window.clone();
-            let player = player.clone();
-            let video_widget = video_widget.clone();
-            let has_video = has_video.clone();
-            let pending_video_show = pending_video_show.clone();
-            let config = config.clone();
-            let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
-            let current_metadata = current_metadata.clone();
-            let resize_window_to_video = resize_window_to_video.clone();
-            let update_title = update_title.clone();
+            let start_playback = start_playback.clone();
             let open_popover = open_popover.clone();
             move |_| {
                 println!("OPEN Load button clicked!");
 
                 // Close popover before opening file dialog
                 open_popover.popdown();
-
-                // Force realize GLArea if not already realized
-                if !video_widget.is_realized() {
-                    println!("Forcing GLArea realize...");
-                    video_widget.realize();
-
-                    // Give GTK time to process realize
-                    let main_context = glib::MainContext::default();
-                    for _ in 0..5 {
-                        main_context.iteration(false);
-                    }
-                }
 
                 let dialog = gtk::FileDialog::builder()
                     .title("Open Video File")
@@ -1687,76 +1386,13 @@ pub fn run() -> gtk::glib::ExitCode {
                 dialog.set_filters(Some(&filters));
                 dialog.set_default_filter(Some(&video_filter));
 
-                let video_widget_clone = video_widget.clone();
-                let pending_video_show_clone = pending_video_show.clone();
                 dialog.open(Some(&window), gio::Cancellable::NONE, {
-                    let player = player.clone();
-                    let has_video = has_video.clone();
-                    let config = config.clone();
-                    let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-                    let schedule_subtitle_populate = schedule_subtitle_populate.clone();
-                    let current_metadata = current_metadata.clone();
-                    let resize_window_to_video = resize_window_to_video.clone();
-                    let update_title = update_title.clone();
+                    let start_playback = start_playback.clone();
                     move |result| {
-                        let _video_widget = video_widget_clone.clone();
-                        let pending_video_show = pending_video_show_clone.clone();
-                        match result {
-                            Ok(file) => {
-                                if let Some(path) = file.path() {
-                                    let path_str = path.to_string_lossy().to_string();
-                                    println!("Loading file: {:?}", path);
-
-                                    // Get metadata using ffprobe BEFORE loading into MPV
-                                    if let Some(metadata) = get_video_metadata_ffprobe(&path_str) {
-                                        println!("Metadata from ffprobe: {}x{}, {} audio, {} subtitle tracks",
-                                                 metadata.width, metadata.height,
-                                                 metadata.audio_tracks.len(), metadata.subtitle_tracks.len());
-                                        *current_metadata.borrow_mut() = Some(metadata);
-                                    }
-
-                                    // Player is already initialized in realize callback
-                                    match player.try_borrow_mut() {
-                                        Ok(mut p) => {
-                                            if let Err(e) = p.load_file(&path_str) {
-                                                eprintln!("Failed to load file: {:?}", e);
-                                                return;
-                                            }
-
-                                            // Video loaded successfully
-                                            *has_video.borrow_mut() = true;
-
-                                            // Add to recent files
-                                            config.borrow_mut().add_recent_file(path_str.clone());
-                                            let _ = config.borrow().save();
-
-                                            // Show video view when first frame is ready
-                                            pending_video_show.set(true);
-                                            println!("File loaded successfully!");
-
-                                            // Drop mutable borrow before calling other functions
-                                            drop(p);
-
-                                            // Resize window to 70% of video resolution
-                                            resize_window_to_video();
-
-                                            // Update title from metadata
-                                            update_title();
-
-                                            // Populate audio and subtitle tracks from metadata (fast, embedded only)
-                                            populate_tracks_from_metadata();
-
-                                            // After MPV loads, also populate from MPV to include external subtitles
-                                            schedule_subtitle_populate(500);
-                                        }
-                                        Err(_) => {
-                                            eprintln!("Could not borrow player");
-                                        }
-                                    }
-                                }
-                            }
-                            Err(_) => {
-                                // Dialog cancelled
+                        // Err = dialog cancelled
+                        if let Ok(file) = result {
+                            if let Some(path) = file.path() {
+                                start_playback(&path.to_string_lossy(), None, true);
                             }
                         }
                     }
@@ -2064,16 +1700,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         // Listbox row activation — browse folder or load video
         open_listbox.connect_row_activated({
-            let player = player.clone();
-            let video_widget = video_widget.clone();
-            let has_video = has_video.clone();
-            let pending_video_show = pending_video_show.clone();
-            let config = config.clone();
-            let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
-            let current_metadata = current_metadata.clone();
-            let resize_window_to_video = resize_window_to_video.clone();
-            let update_title = update_title.clone();
+            let start_playback = start_playback.clone();
             let open_nav_stack = open_nav_stack.clone();
             let open_nav_box = open_nav_box.clone();
             let open_back_btn = open_back_btn.clone();
@@ -2124,46 +1751,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
                     // Close popover
                     open_popover.popdown();
-
-                    // Force realize GLArea if not already
-                    if !video_widget.is_realized() {
-                        video_widget.realize();
-                        let main_context = glib::MainContext::default();
-                        for _ in 0..5 {
-                            main_context.iteration(false);
-                        }
-                    }
-
-                    // Get metadata using ffprobe
-                    if let Some(metadata) = get_video_metadata_ffprobe(&path) {
-                        *current_metadata.borrow_mut() = Some(metadata);
-                    }
-
-                    match player.try_borrow_mut() {
-                        Ok(mut p) => {
-                            if let Err(e) = p.load_file(&path) {
-                                eprintln!("Failed to load file: {:?}", e);
-                                return;
-                            }
-
-                            *has_video.borrow_mut() = true;
-
-                            config.borrow_mut().add_recent_file(path.clone());
-                            let _ = config.borrow().save();
-
-                            pending_video_show.set(true);
-
-                            drop(p);
-
-                            resize_window_to_video();
-                            update_title();
-                            populate_tracks_from_metadata();
-                            schedule_subtitle_populate(500);
-                        }
-                        Err(_) => {
-                            eprintln!("Could not borrow player");
-                        }
-                    }
+                    start_playback(&path, None, true);
                 }
             }
         });
@@ -2363,6 +1951,8 @@ pub fn run() -> gtk::glib::ExitCode {
                     if let Some(url) = &item.url {
                         row.set_data("dlna_stream_url", url.clone());
                     }
+                    // Item title (without search-result path) — shown as media title when playing
+                    row.set_data("dlna_title", title.to_string());
                 }
 
                 row.set_child(Some(&hbox));
@@ -2638,24 +2228,16 @@ pub fn run() -> gtk::glib::ExitCode {
 
         // Listbox row activation — navigate into folder or play file
         listbox.connect_row_activated({
-            let _dlna_client = dlna_client.clone();
-            let player = player.clone();
-            let video_widget = video_widget.clone();
-            let has_video = has_video.clone();
-            let pending_video_show = pending_video_show.clone();
-            let resize_window_to_video = resize_window_to_video.clone();
-            let update_title = update_title.clone();
-            let schedule_audio_populate = schedule_audio_populate.clone();
-            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
+            let start_playback = start_playback.clone();
             let nav_stack = nav_stack.clone();
             let update_breadcrumb = update_breadcrumb.clone();
             let browse_and_populate = browse_and_populate.clone();
-            let current_metadata = current_metadata.clone();
             move |_, row| {
-                // Get item data from row (use data() to keep it, or steal + restore)
+                // Get item data from row (steal + restore so the row can be clicked again)
                 let item_id: Option<String> = unsafe { row.steal_data("dlna_item_id") };
                 let is_container: Option<bool> = unsafe { row.steal_data("dlna_is_container") };
                 let stream_url: Option<String> = unsafe { row.steal_data("dlna_stream_url") };
+                let item_title: Option<String> = unsafe { row.steal_data("dlna_title") };
 
                 // Restore data for future clicks
                 if let Some(ref id) = item_id {
@@ -2667,45 +2249,16 @@ pub fn run() -> gtk::glib::ExitCode {
                 if let Some(ref url) = stream_url {
                     unsafe { row.set_data("dlna_stream_url", url.clone()); }
                 }
+                if let Some(ref t) = item_title {
+                    unsafe { row.set_data("dlna_title", t.clone()); }
+                }
 
-                // If it's a video file, play it
+                // If it's a video file, play it.
+                // Stream URLs (e.g. .../MediaItems/123.mkv) have no meaningful name, so the
+                // DLNA item title is passed as media title. Not added to Recent (server-dependent URLs).
                 if let (Some(false), Some(url)) = (is_container, stream_url) {
                     println!("Playing DLNA stream: {}", url);
-
-                    if !video_widget.is_realized() {
-                        video_widget.realize();
-                    }
-
-                    match player.try_borrow_mut() {
-                        Ok(mut p) => {
-                            if let Err(e) = p.load_file(&url) {
-                                eprintln!("Failed to load DLNA stream: {:?}", e);
-                                return;
-                            }
-
-                            *has_video.borrow_mut() = true;
-
-                            // Note: DLNA streams not added to recent files
-                            // (stream URLs are server-dependent and lack meaningful names)
-
-                            drop(p);
-
-                            // Show video widget when first frame is ready
-                            pending_video_show.set(true);
-
-                            // Clear ffprobe metadata so resize uses MPV polling for DLNA streams
-                            *current_metadata.borrow_mut() = None;
-
-                            resize_window_to_video();
-                            update_title();
-
-                            schedule_audio_populate(500);
-                            schedule_subtitle_populate(500);
-                        }
-                        Err(_) => {
-                            eprintln!("Could not borrow player to load DLNA stream");
-                        }
-                    }
+                    start_playback(&url, item_title.as_deref(), false);
                     return;
                 }
 
@@ -3257,94 +2810,29 @@ pub fn run() -> gtk::glib::ExitCode {
 
         // Listbox row activated - load video
         recent_listbox.connect_row_activated({
-            let player = player.clone();
-            let video_widget = video_widget.clone();
-            let has_video = has_video.clone();
-            let pending_video_show = pending_video_show.clone();
-            let config = config.clone();
-            let current_metadata = current_metadata.clone();
-            let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
-            let resize_window_to_video = resize_window_to_video.clone();
-            let update_title = update_title.clone();
+            let start_playback = start_playback.clone();
             let recent_popover = recent_popover.clone();
+            let toast_overlay = toast_overlay.clone();
             move |_, row| {
-                // Get path from row data
+                // Get path from row data (steal + restore so the row can be clicked again)
                 let path: Option<String> = unsafe { row.steal_data("file_path") };
-                if let Some(path_str) = path {
-                    // Check if file still exists
-                    if !std::path::Path::new(&path_str).exists() {
-                        eprintln!("File no longer exists: {}", path_str);
-                        config.borrow_mut().remove_recent_file(&path_str);
-                        let _ = config.borrow().save();
-                        return;
-                    }
+                let Some(path_str) = path else { return };
+                unsafe { row.set_data("file_path", path_str.clone()); }
 
-                    println!("Loading recent file: {}", path_str);
+                // Check if file still exists
+                if !std::path::Path::new(&path_str).exists() {
+                    // Keep it in Recent: the file may be on a drive/share that is just not mounted
+                    eprintln!("File not found: {}", path_str);
+                    let name = path_str.rsplit('/').next().unwrap_or(&path_str);
+                    let toast = adw::Toast::new(&format!("File not found: {} (drive or network share not mounted?)", name));
+                    toast.set_timeout(6);
+                    toast_overlay.add_toast(toast);
+                    return;
+                }
 
-                    // Force realize GLArea if not already
-                    if !video_widget.is_realized() {
-                        println!("Forcing GLArea realize...");
-                        video_widget.realize();
-
-                        let main_context = glib::MainContext::default();
-                        for _ in 0..5 {
-                            main_context.iteration(false);
-                        }
-                    }
-
-                    // Get metadata using ffprobe
-                    if let Some(metadata) = get_video_metadata_ffprobe(&path_str) {
-                        println!("Metadata from ffprobe: {}x{}, {} audio, {} subtitle tracks",
-                                 metadata.width, metadata.height,
-                                 metadata.audio_tracks.len(), metadata.subtitle_tracks.len());
-                        *current_metadata.borrow_mut() = Some(metadata);
-                    }
-
-                    // Load file
-                    match player.try_borrow_mut() {
-                        Ok(mut p) => {
-                            if let Err(e) = p.load_file(&path_str) {
-                                eprintln!("Failed to load file: {:?}", e);
-                                return;
-                            }
-
-                            *has_video.borrow_mut() = true;
-
-                            // Add to recent files (updates timestamp)
-                            config.borrow_mut().add_recent_file(path_str.clone());
-                            let _ = config.borrow().save();
-
-                            // Populate tracks from metadata
-                            populate_tracks_from_metadata();
-
-                            // Show video when first frame is ready
-                            pending_video_show.set(true);
-                            println!("Recent file loaded successfully!");
-
-                            drop(p);
-
-                            // Resize window
-                            resize_window_to_video();
-
-                            // Update title (300ms delay)
-                            glib::timeout_add_local_once(std::time::Duration::from_millis(300), {
-                                let update_title = update_title.clone();
-                                move || {
-                                    update_title();
-                                }
-                            });
-
-                            // Populate subtitle tracks (500ms delay for external files)
-                            schedule_subtitle_populate(500);
-
-                            // Close popover
-                            recent_popover.popdown();
-                        }
-                        Err(_) => {
-                            eprintln!("Could not borrow player");
-                        }
-                    }
+                println!("Loading recent file: {}", path_str);
+                if start_playback(&path_str, None, true) {
+                    recent_popover.popdown();
                 }
             }
         });
@@ -5115,10 +4603,11 @@ pub fn run() -> gtk::glib::ExitCode {
         });
         total_time_label.add_controller(time_label_click);
 
-        // Stop button handler (needs seek_bar and time labels to be created first)
-        stop_btn.connect_clicked({
-            let player = player.clone();
+        // Return the UI to the "no video" state (Stop button, playback error)
+        let reset_ui_to_idle: Rc<dyn Fn()> = Rc::new({
             let has_video = has_video.clone();
+            let pending_video_show = pending_video_show.clone();
+            let resize_pending = resize_pending.clone();
             let play_pause_btn = play_pause_btn.clone();
             let video_widget = video_widget.clone();
             let video_stack = video_stack.clone();
@@ -5126,21 +4615,44 @@ pub fn run() -> gtk::glib::ExitCode {
             let seek_bar = seek_bar.clone();
             let current_time_label = current_time_label.clone();
             let total_time_label = total_time_label.clone();
+            let title_label_ref = title_label_ref.clone();
+            let populate_audio_tracks = populate_audio_tracks.clone();
+            let populate_subtitle_tracks = populate_subtitle_tracks.clone();
+            move || {
+                *has_video.borrow_mut() = false;
+                pending_video_show.set(false);
+                resize_pending.set(false);
+                // Force render cycle to clear GLArea to black (prevents stale frame flash)
+                video_widget.queue_render();
+                play_pause_btn.set_icon_name("mpvg-play-symbolic");
+                seek_bar.set_value(0.0);
+                seek_bar.set_range(0.0, 1.0);
+                seek_bar.clear_marks();
+                current_time_label.set_text("00:00");
+                total_time_label.set_text("00:00");
+                video_stack.set_visible_child(&status_page);
+                if let Some(label) = title_label_ref.borrow().as_ref() {
+                    label.set_text("MPVg Player");
+                }
+                // Menus show placeholders (has_video is false now)
+                populate_audio_tracks();
+                populate_subtitle_tracks();
+            }
+        });
+
+        // Stop button handler (needs seek_bar and time labels to be created first)
+        stop_btn.connect_clicked({
+            let player = player.clone();
+            let reset_ui_to_idle = reset_ui_to_idle.clone();
             move |_| {
                 if let Ok(mut p) = player.try_borrow_mut() {
                     // Remove saved position so it doesn't resume after stop
                     p.delete_watch_later_config();
                     let _ = p.stop();
-                    *has_video.borrow_mut() = false;
-                    // Force render cycle to clear GLArea to black (prevents stale frame flash)
-                    video_widget.queue_render();
-                    play_pause_btn.set_icon_name("mpvg-play-symbolic");
-                    seek_bar.set_value(0.0);
-                    seek_bar.set_range(0.0, 1.0);
-                    current_time_label.set_text("00:00");
-                    total_time_label.set_text("00:00");
-                    video_stack.set_visible_child(&status_page);
+                } else {
+                    return;
                 }
+                reset_ui_to_idle();
             }
         });
 
@@ -6012,103 +5524,42 @@ pub fn run() -> gtk::glib::ExitCode {
         let drop_target = gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
         drop_target.connect_drop({
             let player = player.clone();
-            let video_widget = video_widget.clone();
             let has_video = has_video.clone();
-            let pending_video_show = pending_video_show.clone();
-            let config = config.clone();
-            let current_metadata = current_metadata.clone();
-            let resize_window_to_video = resize_window_to_video.clone();
-            let update_title = update_title.clone();
-            let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
+            let start_playback = start_playback.clone();
             move |_, value, _, _| {
-                if let Ok(file) = value.get::<gio::File>() {
-                    if let Some(path) = file.path() {
-                        let path_str = path.to_string_lossy().to_string();
-                        println!("Drag and drop: {}", path_str);
+                let Ok(file) = value.get::<gio::File>() else { return false };
+                let Some(path) = file.path() else { return false };
+                let path_str = path.to_string_lossy().to_string();
+                println!("Drag and drop: {}", path_str);
 
-                        // Check if it's a subtitle file
-                        let is_subtitle = path_str.to_lowercase().ends_with(".srt") ||
-                                         path_str.to_lowercase().ends_with(".ass") ||
-                                         path_str.to_lowercase().ends_with(".ssa") ||
-                                         path_str.to_lowercase().ends_with(".vtt") ||
-                                         path_str.to_lowercase().ends_with(".sub");
-
-                        if is_subtitle {
-                            // Load as subtitle if video is already playing
-                            if *has_video.borrow() {
-                                match player.try_borrow_mut() {
-                                    Ok(mut p) => {
-                                        if let Err(e) = p.add_subtitle_file(&path_str) {
-                                            eprintln!("Failed to add subtitle: {:?}", e);
-                                            return false;
-                                        }
-                                        println!("Subtitle loaded: {}", path_str);
-
-                                        // Refresh subtitle tracks after 500ms
-                                        schedule_subtitle_populate(500);
-                                        return true;
-                                    }
-                                    Err(_) => {
-                                        eprintln!("Could not borrow player for subtitle add");
-                                        return false;
-                                    }
-                                }
-                            } else {
-                                println!("Cannot add subtitle: no video loaded");
-                                return false;
-                            }
-                        }
-
-                        // Force realize GLArea if not already realized
-                        if !video_widget.is_realized() {
-                            video_widget.realize();
-                            let main_context = glib::MainContext::default();
-                            for _ in 0..5 {
-                                main_context.iteration(false);
-                            }
-                        }
-
-                        // Get metadata using ffprobe
-                        if let Some(metadata) = get_video_metadata_ffprobe(&path_str) {
-                            *current_metadata.borrow_mut() = Some(metadata);
-                        }
-
-                        // Load file (same as Open button)
-                        match player.try_borrow_mut() {
-                            Ok(mut p) => {
-                                if let Err(e) = p.load_file(&path_str) {
-                                    eprintln!("Failed to load dropped file: {:?}", e);
-                                    return false;
-                                }
-
-                                *has_video.borrow_mut() = true;
-
-                                // Add to recent files
-                                config.borrow_mut().add_recent_file(path_str.clone());
-                                let _ = config.borrow().save();
-
-                                pending_video_show.set(true);
-
-                                drop(p);
-
-                                resize_window_to_video();
-                                update_title();
-                                populate_tracks_from_metadata();
-
-                                schedule_subtitle_populate(500);
-
-                            }
-                            Err(_) => {
-                                eprintln!("Could not borrow player for drag and drop");
-                                return false;
-                            }
-                        }
-
-                        return true;
+                // Subtitle file → add to the playing video
+                let lower = path_str.to_lowercase();
+                let is_subtitle = [".srt", ".ass", ".ssa", ".vtt", ".sub"].iter().any(|ext| lower.ends_with(ext));
+                if is_subtitle {
+                    if !*has_video.borrow() {
+                        println!("Cannot add subtitle: no video loaded");
+                        return false;
                     }
+                    return match player.try_borrow_mut() {
+                        // Subtitle menu refreshes itself on mpv's TracksChanged event
+                        Ok(mut p) => match p.add_subtitle_file(&path_str) {
+                            Ok(()) => {
+                                println!("Subtitle loaded: {}", path_str);
+                                true
+                            }
+                            Err(e) => {
+                                eprintln!("Failed to add subtitle: {:?}", e);
+                                false
+                            }
+                        },
+                        Err(_) => {
+                            eprintln!("Could not borrow player for subtitle add");
+                            false
+                        }
+                    };
                 }
-                false
+
+                start_playback(&path_str, None, true)
             }
         });
         main_overlay.add_controller(drop_target);
@@ -6297,7 +5748,6 @@ pub fn run() -> gtk::glib::ExitCode {
         window.connect_fullscreened_notify({
             let fullscreen_header_btn = fullscreen_header_btn.clone();
             let video_widget = video_widget.clone();
-            let player = player.clone();
             move |window| {
                 if window.is_fullscreen() {
                     fullscreen_header_btn.set_icon_name("mpvg-fullscreen-exit-symbolic");
@@ -6307,14 +5757,12 @@ pub fn run() -> gtk::glib::ExitCode {
                     fullscreen_header_btn.set_tooltip_text(Some("Fullscreen"));
                 }
                 // Re-render current frame when toggling fullscreen while paused
-                if let Ok(mut p) = player.try_borrow_mut() {
-                    p.request_render();
-                }
                 video_widget.queue_render();
             }
         });
 
-        window.set_content(Some(&main_overlay));
+        toast_overlay.set_child(Some(&main_overlay));
+        window.set_content(Some(&toast_overlay));
 
         css_provider.load_from_string(&generate_css(config.borrow().bar_opacity, config.borrow().edge_to_edge_bars, config.borrow().popover_opacity));
 
@@ -6338,12 +5786,157 @@ pub fn run() -> gtk::glib::ExitCode {
         }
 
         // Fast timer: process MPV events frequently (like Ecotube's event-driven wakeup)
-        // This must NOT be in the same timer as UI updates to avoid blocking seekbar
+        // and react to them. This must NOT be in the same timer as UI updates to avoid
+        // blocking the seekbar.
         glib::timeout_add_local(std::time::Duration::from_millis(16), {
             let player = player.clone();
+            let window = window.clone();
+            let audio_box_ref = audio_box_ref.clone();
+            let subtitle_box_ref = subtitle_box_ref.clone();
+            let title_label_ref = title_label_ref.clone();
+            let update_title = update_title.clone();
+            let schedule_audio_populate = schedule_audio_populate.clone();
+            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
+            let resize_window_to_video = resize_window_to_video.clone();
+            let resize_pending = resize_pending.clone();
+            let resize_debounce_timer = resize_debounce_timer.clone();
+            let load_generation = load_generation.clone();
+            let started_generation = started_generation.clone();
+            let current_source = current_source.clone();
+            let error_toast = error_toast.clone();
+            let render_count = render_count.clone();
+            let debug_frame_request = debug_frame_request.clone();
+            let video_widget = video_widget.clone();
+            let update_display_fps = update_display_fps.clone();
+            let current_video_path = current_video_path.clone();
+            let reset_ui_to_idle = reset_ui_to_idle.clone();
+            let toast_overlay = toast_overlay.clone();
             move || {
-                if let Ok(mut p) = player.try_borrow_mut() {
-                    p.process_events();
+                let events = match player.try_borrow_mut() {
+                    Ok(mut p) => {
+                        p.process_events();
+                        p.take_events()
+                    }
+                    Err(_) => return glib::ControlFlow::Continue,
+                };
+
+                for event in events {
+                    match event {
+                        MpvEvent::StartFile => {
+                            started_generation.set(started_generation.get() + 1);
+                        }
+                        MpvEvent::FileLoaded => {
+                            update_display_fps();
+                            update_title();
+                            if let Ok(p) = player.try_borrow() {
+                                // Path for seekbar thumbnails (set per file, not per duration change)
+                                *current_video_path.borrow_mut() = p.get_path();
+                                let monitor_hz = window.surface().and_then(|surface| {
+                                    use gtk::prelude::RootExt;
+                                    RootExt::display(&window).monitor_at_surface(&surface)
+                                }).map(|m| m.refresh_rate() as f64 / 1000.0);
+                                println!("File loaded: {:?} (display-fps: {:?}, monitor: {:?} Hz, hwdec: {:?}, video-sync: {:?})",
+                                         p.get_path(),
+                                         p.get_property_string("display-fps"),
+                                         monitor_hz,
+                                         p.get_property_string("hwdec-current"),
+                                         p.get_property_string("video-sync"));
+                            }
+                            if let Ok(dir) = std::env::var("MPVG_DEBUG_SNAPSHOT_DIR") {
+                                window.present();
+                                let n = load_generation.get();
+                                let window = window.clone();
+                                let player = player.clone();
+                                let render_count = render_count.clone();
+                                let debug_frame_request = debug_frame_request.clone();
+                                let video_widget = video_widget.clone();
+                                let audio_box_ref = audio_box_ref.clone();
+                                let subtitle_box_ref = subtitle_box_ref.clone();
+                                let title_label_ref = title_label_ref.clone();
+                                glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || {
+                                    if let Ok(p) = player.try_borrow() {
+                                        let count = |b: &Option<gtk::Box>| {
+                                            let mut n = 0;
+                                            let mut c = b.as_ref().and_then(|b| b.first_child());
+                                            while let Some(w) = c { n += 1; c = w.next_sibling(); }
+                                            n
+                                        };
+                                        println!("DEBUG renders so far: {} | time-pos {:?}", render_count.get(), p.get_property_string("time-pos"));
+                                        println!("DEBUG state: window {}x{} | mpv display {:?} | hwdec {:?} | audio rows {} | sub rows {} | title {:?} | audio {:?} | subs {:?}",
+                                                 window.width(), window.height(), p.get_display_size(),
+                                                 p.get_property_string("hwdec-current"),
+                                                 count(&audio_box_ref.borrow()), count(&subtitle_box_ref.borrow()),
+                                                 title_label_ref.borrow().as_ref().map(|l| l.text().to_string()),
+                                                 p.get_audio_tracks().iter().map(|t| (t.id, t.title.clone(), t.lang.clone(), t.selected)).collect::<Vec<_>>(),
+                                                 p.get_subtitle_tracks().iter().map(|t| (t.id, t.title.clone(), t.lang.clone(), t.selected)).collect::<Vec<_>>());
+                                    }
+                                    let path = std::path::Path::new(&dir).join(format!("load-{:02}.png", n));
+                                    save_window_snapshot(&window, &path);
+                                    *debug_frame_request.borrow_mut() =
+                                        Some(std::path::Path::new(&dir).join(format!("load-{:02}-frame.png", n)));
+                                    video_widget.queue_render();
+                                });
+                            }
+                        }
+                        MpvEvent::TracksChanged => {
+                            // track-list can change several times in a row (file + external subs):
+                            // short debounce, rebuild menus once
+                            schedule_audio_populate(30);
+                            schedule_subtitle_populate(30);
+                        }
+                        MpvEvent::VideoSizeChanged => {
+                            // Resize once per file. Debounce: dwidth/dheight may settle in steps
+                            // (e.g. decoder reinit when hwdec falls back to software).
+                            if resize_pending.get() {
+                                if let Some(id) = resize_debounce_timer.borrow_mut().take() {
+                                    id.remove();
+                                }
+                                let player = player.clone();
+                                let resize_window_to_video = resize_window_to_video.clone();
+                                let resize_pending = resize_pending.clone();
+                                let timer = resize_debounce_timer.clone();
+                                let id = glib::timeout_add_local_once(std::time::Duration::from_millis(100), move || {
+                                    timer.borrow_mut().take();
+                                    let size = player.try_borrow().ok().and_then(|p| p.get_display_size());
+                                    if let Some((w, h)) = size {
+                                        resize_pending.set(false);
+                                        println!("Video display size from mpv: {}x{}", w, h);
+                                        resize_window_to_video(w, h);
+                                    }
+                                });
+                                *resize_debounce_timer.borrow_mut() = Some(id);
+                            }
+                        }
+                        MpvEvent::EndFile { reason: EndFileReason::Error, error } => {
+                            // Ignore errors of a file the user already replaced with another one
+                            if started_generation.get() != load_generation.get() {
+                                println!("Ignoring error of replaced file: {:?}", error);
+                                continue;
+                            }
+                            let message = error.unwrap_or_else(|| "unknown error".to_string());
+                            // Name for the message: DLNA title, else file name from path/URL
+                            let name = current_source.borrow().as_ref().map(|(src, title)| {
+                                title.clone().unwrap_or_else(|| {
+                                    src.trim_end_matches('/').rsplit('/').next().unwrap_or(src).to_string()
+                                })
+                            }).unwrap_or_else(|| "file".to_string());
+                            eprintln!("Playback error: {} ({})", message, name);
+                            reset_ui_to_idle();
+                            let toast = adw::Toast::new(&format!("Cannot play \u{201c}{}\u{201d}: {}", name, message));
+                            toast.set_timeout(8);
+                            toast_overlay.add_toast(toast.clone());
+                            *error_toast.borrow_mut() = Some(toast);
+                            if let Ok(dir) = std::env::var("MPVG_DEBUG_SNAPSHOT_DIR") {
+                                let n = load_generation.get();
+                                let window = window.clone();
+                                glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+                                    let path = std::path::Path::new(&dir).join(format!("load-{:02}-error.png", n));
+                                    save_window_snapshot(&window, &path);
+                                });
+                            }
+                        }
+                        MpvEvent::EndFile { .. } => {}
+                    }
                 }
                 glib::ControlFlow::Continue
             }
@@ -6360,7 +5953,6 @@ pub fn run() -> gtk::glib::ExitCode {
             let last_duration = Rc::new(Cell::new(0.0f64));
             let chapter_times = chapter_times.clone();
             let chapter_list = chapter_list.clone();
-            let current_video_path = current_video_path.clone();
             let inhibit_cookie = inhibit_cookie.clone();
             let app = app.clone();
             let window = window.clone();
@@ -6431,9 +6023,6 @@ pub fn run() -> gtk::glib::ExitCode {
 
                             // Clear existing chapter marks
                             seek_bar.clear_marks();
-
-                            // Update video path for thumbnail generation
-                            *current_video_path.borrow_mut() = p.get_path();
 
                             // Read and add chapter marks
                             let chapters = p.get_chapters();
@@ -6538,77 +6127,13 @@ pub fn run() -> gtk::glib::ExitCode {
         // Single instance: register "load-file" action for loading files in existing window
         let load_file_action = gio::SimpleAction::new("load-file", Some(&String::static_variant_type()));
         load_file_action.connect_activate({
-            let player = player.clone();
-            let video_widget = video_widget.clone();
-            let has_video = has_video.clone();
-            let pending_video_show = pending_video_show.clone();
-            let config = config.clone();
-            let current_metadata = current_metadata.clone();
-            let resize_window_to_video = resize_window_to_video.clone();
-            let update_title = update_title.clone();
-            let populate_tracks_from_metadata = populate_tracks_from_metadata.clone();
-            let schedule_subtitle_populate = schedule_subtitle_populate.clone();
+            let start_playback = start_playback.clone();
             let window = window.clone();
             move |_, param| {
                 if let Some(path_str) = param.and_then(|v| v.get::<String>()) {
                     println!("load-file action: {}", path_str);
-
-                    // Force realize GLArea if not already realized
-                    if !video_widget.is_realized() {
-                        println!("load-file: GLArea NOT realized, forcing realize...");
-                        video_widget.realize();
-                        let main_context = glib::MainContext::default();
-                        for _ in 0..5 {
-                            main_context.iteration(false);
-                        }
-                    } else {
-                        println!("load-file: GLArea already realized");
-                    }
-
-                    // Get metadata using ffprobe
-                    if let Some(metadata) = get_video_metadata_ffprobe(&path_str) {
-                        println!("load-file: Metadata from ffprobe: {}x{}, {} audio, {} subtitle tracks",
-                                 metadata.width, metadata.height,
-                                 metadata.audio_tracks.len(), metadata.subtitle_tracks.len());
-                        *current_metadata.borrow_mut() = Some(metadata);
-                    }
-
-                    // Load file (same as DnD)
-                    match player.try_borrow_mut() {
-                        Ok(mut p) => {
-                            if let Err(e) = p.load_file(&path_str) {
-                                eprintln!("Failed to load file via action: {:?}", e);
-                                return;
-                            }
-
-                            *has_video.borrow_mut() = true;
-
-                            // Add to recent files
-                            config.borrow_mut().add_recent_file(path_str.clone());
-                            let _ = config.borrow().save();
-
-                            pending_video_show.set(true);
-
-                            drop(p);
-
-                            // Delay resize to allow window to stabilize after MPV re-initialization
-                            glib::timeout_add_local_once(std::time::Duration::from_millis(200), {
-                                let resize_window_to_video = resize_window_to_video.clone();
-                                move || {
-                                    resize_window_to_video();
-                                }
-                            });
-
-                            update_title();
-                            populate_tracks_from_metadata();
-
-                            schedule_subtitle_populate(500);
-
-                            window.present();
-                        }
-                        Err(_) => {
-                            eprintln!("Could not borrow player for load-file action");
-                        }
+                    if start_playback(&path_str, None, true) {
+                        window.present();
                     }
                 }
             }
@@ -6616,6 +6141,12 @@ pub fn run() -> gtk::glib::ExitCode {
         app.add_action(&load_file_action);
 
         window.present();
+
+        // Window moved to another monitor → update mpv's display refresh rate
+        if let Some(surface) = window.surface() {
+            let update_display_fps = update_display_fps.clone();
+            surface.connect_enter_monitor(move |_, _| update_display_fps());
+        }
 
         // If file was provided via command line / double-click, force realize
         // Show video widget first so GTK realizes it naturally, then load file
@@ -6627,4 +6158,60 @@ pub fn run() -> gtk::glib::ExitCode {
     });
 
     app.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn size(json: &str) -> Option<(i32, i32)> {
+        let v: serde_json::Value = serde_json::from_str(json).unwrap();
+        parse_ffprobe_display_size(&v).map(|m| (m.width, m.height))
+    }
+
+    #[test]
+    fn ffprobe_square_pixels() {
+        assert_eq!(size(r#"{"streams":[{"width":1920,"height":800,"sample_aspect_ratio":"1:1","disposition":{"attached_pic":0}}]}"#),
+                   Some((1920, 800)));
+    }
+
+    #[test]
+    fn ffprobe_anamorphic_uses_sample_aspect_ratio() {
+        // Real output for a 720x576 PAL 16:9 file
+        assert_eq!(size(r#"{"streams":[{"width":720,"height":576,"sample_aspect_ratio":"64:45","disposition":{"attached_pic":0},"tags":{}}]}"#),
+                   Some((1024, 576)));
+    }
+
+    #[test]
+    fn ffprobe_rotation_side_data_swaps() {
+        // Real output for a 1280x720 file with 90° display matrix
+        assert_eq!(size(r#"{"streams":[{"width":1280,"height":720,"sample_aspect_ratio":"1:1","disposition":{"attached_pic":0},"tags":{},"side_data_list":[{"rotation":90}]}]}"#),
+                   Some((720, 1280)));
+        assert_eq!(size(r#"{"streams":[{"width":1280,"height":720,"side_data_list":[{"rotation":-90}]}]}"#),
+                   Some((720, 1280)));
+        assert_eq!(size(r#"{"streams":[{"width":1280,"height":720,"side_data_list":[{"rotation":180}]}]}"#),
+                   Some((1280, 720)));
+    }
+
+    #[test]
+    fn ffprobe_legacy_rotate_tag() {
+        assert_eq!(size(r#"{"streams":[{"width":1920,"height":1080,"tags":{"rotate":"270"}}]}"#),
+                   Some((1080, 1920)));
+    }
+
+    #[test]
+    fn ffprobe_skips_cover_art() {
+        // MP4/MKV cover art is a "video" stream with attached_pic=1 — must not size the window
+        assert_eq!(size(r#"{"streams":[
+            {"width":600,"height":600,"disposition":{"attached_pic":1}},
+            {"width":3840,"height":1600,"sample_aspect_ratio":"1:1","disposition":{"attached_pic":0}}]}"#),
+                   Some((3840, 1600)));
+    }
+
+    #[test]
+    fn ffprobe_unknown_sar_and_no_video() {
+        assert_eq!(size(r#"{"streams":[{"width":1280,"height":720,"sample_aspect_ratio":"0:1"}]}"#), Some((1280, 720)));
+        assert_eq!(size(r#"{"streams":[]}"#), None);
+        assert_eq!(size(r#"{}"#), None);
+    }
 }
