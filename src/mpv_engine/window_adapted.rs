@@ -275,8 +275,13 @@ fn parse_ffprobe_display_size(json: &serde_json::Value) -> Option<VideoMetadata>
         let (n, d) = (n.parse::<f64>().ok()?, d.parse::<f64>().ok()?);
         if n > 0.0 && d > 0.0 { Some(n / d) } else { None }
     }).unwrap_or(1.0);
-    // Same convention as mpv: stretch width, keep height
-    let (mut dw, mut dh) = ((w * sar).round() as i32, h as i32);
+    // Same convention as mpv (dwidth/dheight): enlarge the smaller dimension, never shrink
+    // (SAR > 1 → wider; SAR < 1 → taller, e.g. 3840x2148 @ 179:180 → 3840x2160)
+    let (mut dw, mut dh) = if sar >= 1.0 {
+        ((w * sar).round() as i32, h as i32)
+    } else {
+        (w as i32, (h / sar).round() as i32)
+    };
 
     let rotation = stream.get("side_data_list").and_then(|l| l.as_array())
         .and_then(|l| l.iter().find_map(|sd| sd.get("rotation").and_then(|r| r.as_f64())))
@@ -6180,6 +6185,13 @@ mod tests {
         // Real output for a 720x576 PAL 16:9 file
         assert_eq!(size(r#"{"streams":[{"width":720,"height":576,"sample_aspect_ratio":"64:45","disposition":{"attached_pic":0},"tags":{}}]}"#),
                    Some((1024, 576)));
+    }
+
+    #[test]
+    fn ffprobe_sar_below_one_matches_mpv() {
+        // Real file: 3840x2148, SAR 179:180 (DAR 16:9) — mpv reports dwidth/dheight 3840x2160
+        assert_eq!(size(r#"{"streams":[{"width":3840,"height":2148,"sample_aspect_ratio":"179:180","disposition":{"attached_pic":0},"side_data_list":[{}]}]}"#),
+                   Some((3840, 2160)));
     }
 
     #[test]
