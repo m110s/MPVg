@@ -16,8 +16,11 @@ pub enum MpvEvent {
     FileLoaded,
     /// `track-list` changed (file loaded, external subtitle added, track added/removed).
     TracksChanged,
-    /// Video output size changed (`dwidth`/`dheight` known or changed).
-    VideoSizeChanged,
+    /// Playback (re)started after loading or seeking (MPV_EVENT_PLAYBACK_RESTART).
+    /// The first one after FileLoaded is the earliest point where `dwidth`/`dheight` are
+    /// guaranteed to be the NEW file's. At FileLoaded (and even at the first VIDEO_RECONFIG)
+    /// they are still the previous file's — measured, see engine tests.
+    PlaybackRestart,
     /// Playback of a file ended. `error` is set when the file could not be played.
     EndFile { reason: EndFileReason, error: Option<String> },
 }
@@ -34,8 +37,6 @@ pub enum EndFileReason {
 
 // Reply IDs for mpv_observe_property
 const OBSERVE_TRACK_LIST: u64 = 1;
-const OBSERVE_DWIDTH: u64 = 2;
-const OBSERVE_DHEIGHT: u64 = 3;
 
 pub struct MpvWrapper {
     mpv_ctx: *mut mpv_handle,
@@ -250,8 +251,6 @@ impl MpvWrapper {
             // the UI reads the current value when it handles the event.
             for (id, name) in [
                 (OBSERVE_TRACK_LIST, "track-list"),
-                (OBSERVE_DWIDTH, "dwidth"),
-                (OBSERVE_DHEIGHT, "dheight"),
             ] {
                 let n = CString::new(name).unwrap();
                 mpv_observe_property(self.mpv_ctx, id, n.as_ptr(), mpv_format_MPV_FORMAT_NONE);
@@ -559,16 +558,11 @@ impl MpvWrapper {
                     events.push(MpvEvent::StartFile);
                 } else if id == mpv_event_id_MPV_EVENT_FILE_LOADED {
                     events.push(MpvEvent::FileLoaded);
+                } else if id == mpv_event_id_MPV_EVENT_PLAYBACK_RESTART {
+                    events.push(MpvEvent::PlaybackRestart);
                 } else if id == mpv_event_id_MPV_EVENT_PROPERTY_CHANGE {
-                    match (*event).reply_userdata {
-                        OBSERVE_TRACK_LIST => events.push(MpvEvent::TracksChanged),
-                        OBSERVE_DWIDTH | OBSERVE_DHEIGHT => {
-                            // dwidth and dheight usually change together — report once
-                            if events.last() != Some(&MpvEvent::VideoSizeChanged) {
-                                events.push(MpvEvent::VideoSizeChanged);
-                            }
-                        }
-                        _ => {}
+                    if (*event).reply_userdata == OBSERVE_TRACK_LIST {
+                        events.push(MpvEvent::TracksChanged);
                     }
                 } else if id == mpv_event_id_MPV_EVENT_END_FILE {
                     let data = (*event).data as *const mpv_event_end_file;

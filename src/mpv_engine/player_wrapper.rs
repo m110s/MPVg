@@ -383,6 +383,37 @@ impl PlayerWrapper {
         }
     }
 
+    /// Display size of the current file's video track from container (demuxer) info.
+    /// Unlike dwidth/dheight this is valid already at FileLoaded (no decoding needed) and
+    /// never belongs to the previous file. Same conventions as get_display_size():
+    /// pixel aspect applied by enlarging the smaller dimension (like mpv), rotation applied.
+    pub fn get_demux_display_size(&self) -> Option<(i64, i64)> {
+        let w = self.get_property_i64("current-tracks/video/demux-w").filter(|v| *v > 0)? as f64;
+        let h = self.get_property_i64("current-tracks/video/demux-h").filter(|v| *v > 0)? as f64;
+        let par = self.get_property_f64("current-tracks/video/demux-par").filter(|p| *p > 0.0).unwrap_or(1.0);
+        let (dw, dh) = if par >= 1.0 { ((w * par).round(), h) } else { (w, (h / par).round()) };
+        let rotation = self.get_property_i64("current-tracks/video/demux-rotation").unwrap_or(0);
+        if rotation.rem_euclid(180) == 90 {
+            Some((dh as i64, dw as i64))
+        } else {
+            Some((dw as i64, dh as i64))
+        }
+    }
+
+    pub fn get_property_f64(&self, name: &str) -> Option<f64> {
+        unsafe {
+            let handle = self.mpv_wrapper.get_mpv_handle();
+            if handle.is_null() {
+                return None;
+            }
+            let mut value: f64 = 0.0;
+            let n = CString::new(name).ok()?;
+            let rc = mpv_get_property(handle, n.as_ptr(), mpv_format_MPV_FORMAT_DOUBLE,
+                                      &mut value as *mut _ as *mut c_void);
+            if rc == 0 { Some(value) } else { None }
+        }
+    }
+
     pub fn get_property_flag(&self, name: &str) -> bool {
         unsafe {
             let handle = self.mpv_wrapper.get_mpv_handle();
@@ -938,7 +969,9 @@ mod tests {
             && ff(&["-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30:duration=4",
                     "-f", "lavfi", "-i", "sine=duration=4", "-c:v", "libx264", "-preset", "ultrafast",
                     "-c:a", "aac", "-shortest", "plain720.mp4"])
-            && ff(&["-display_rotation", "90", "-i", "plain720.mp4", "-c", "copy", "rotated.mp4"]);
+            && ff(&["-display_rotation", "90", "-i", "plain720.mp4", "-c", "copy", "rotated.mp4"])
+            && ff(&["-f", "lavfi", "-i", "testsrc=size=1920x804:rate=24:duration=4",
+                    "-c:v", "libx264", "-preset", "ultrafast", "scope.mkv"]);
         if !ok {
             eprintln!("ffmpeg not available - skipping engine tests");
             return None;
@@ -996,7 +1029,7 @@ mod tests {
             if let Some(i) = started {
                 let after = &all[i..];
                 if after.contains(&MpvEvent::FileLoaded)
-                    && after.contains(&MpvEvent::VideoSizeChanged)
+                    && after.contains(&MpvEvent::PlaybackRestart)
                     && p.get_display_size().is_some()
                 {
                     break;
@@ -1098,15 +1131,56 @@ mod tests {
 
     #[test]
     fn engine_same_size_file_still_reports_size() {
-        // The UI resizes the window on VideoSizeChanged after each new file.
+        // The UI checks the window size at the first PlaybackRestart after each new file.
         // Two files with identical resolution must still produce the event.
         let Some(dir) = media_dir() else { return };
         let mut p = new_player();
         load_and_wait(&mut p, &dir.join("plain720.mp4"), None);
         let ev = load_and_wait(&mut p, &dir.join("withsub.mp4"), None);
         let cur = since_last_start(&ev);
-        assert!(cur.contains(&MpvEvent::VideoSizeChanged), "no size event for 2nd file: {:?}", ev);
+        assert!(cur.contains(&MpvEvent::PlaybackRestart), "no size event for 2nd file: {:?}", ev);
         assert_eq!(p.get_display_size(), Some((1280, 720)));
+    }
+
+    #[test]
+    fn engine_window_size_sources_belong_to_new_file() {
+        // Regression (a 16:9 film opened from Recent after a 2.35:1 one): the window got the
+        // PREVIOUS film's aspect ratio. At FileLoaded dwidth/dheight are still the previous
+        // file's; container (demux) info is correct immediately, dwidth at PlaybackRestart.
+        let Some(dir) = media_dir() else { return };
+        let mut p = new_player();
+        let chain = [
+            ("scope.mkv", (1920, 804)),
+            ("anamorphic.mkv", (1024, 576)),
+            ("rotated.mp4", (720, 1280)),
+            ("plain720.mp4", (1280, 720)),
+            ("scope.mkv", (1920, 804)),
+        ];
+        for (file, expected) in chain {
+            p.load_file(dir.join(file).to_str().unwrap(), None).unwrap();
+            let start = Instant::now();
+            let (mut demux_at_loaded, mut dwidth_at_loaded, mut size_at_restart) = (None, None, None);
+            while start.elapsed() < Duration::from_secs(5) && size_at_restart.is_none() {
+                p.process_events();
+                for e in p.take_events() {
+                    match e {
+                        MpvEvent::FileLoaded => {
+                            demux_at_loaded = Some(p.get_demux_display_size());
+                            dwidth_at_loaded = Some(p.get_display_size());
+                        }
+                        MpvEvent::PlaybackRestart if demux_at_loaded.is_some() && size_at_restart.is_none() => {
+                            size_at_restart = Some(p.get_display_size());
+                        }
+                        _ => {}
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            println!("{:15} demux@FileLoaded {:?} | dwidth@FileLoaded {:?} (stale!) | dwidth@PlaybackRestart {:?}",
+                     file, demux_at_loaded, dwidth_at_loaded, size_at_restart);
+            assert_eq!(demux_at_loaded, Some(Some(expected)), "{}: demux size at FileLoaded", file);
+            assert_eq!(size_at_restart, Some(Some(expected)), "{}: display size at first PlaybackRestart", file);
+        }
     }
 
     #[test]
@@ -1182,7 +1256,7 @@ mod tests {
                 || ev.iter().any(|e| matches!(e, MpvEvent::EndFile { reason: EndFileReason::Error, .. }))
         });
         fn p_size_known(ev: &[MpvEvent]) -> bool {
-            ev.iter().rposition(|e| *e == MpvEvent::VideoSizeChanged) > ev.iter().position(|e| *e == MpvEvent::FileLoaded)
+            ev.iter().rposition(|e| *e == MpvEvent::PlaybackRestart) > ev.iter().position(|e| *e == MpvEvent::FileLoaded)
         }
         println!("events after {:?}: {:?}", t.elapsed(), ev);
         assert!(ev.contains(&MpvEvent::FileLoaded), "stream did not load: {:?}", ev);

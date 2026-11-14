@@ -444,9 +444,11 @@ pub fn run() -> gtk::glib::ExitCode {
         // Timer SourceIds for cancelling pending populate timers on new file load
         let subtitle_populate_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let audio_populate_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-        let resize_debounce_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-        // Set when a new file starts; the window is resized once mpv reports the video size
+        // Window sizing per file: set by start_playback; the window is resized at FileLoaded
+        // (container size) and verified at the first PlaybackRestart (decoded size)
         let resize_pending: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let size_check_pending: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let applied_size: Rc<Cell<Option<(i64, i64)>>> = Rc::new(Cell::new(None));
 
         // Resize the window to the video's display size (aspect corrected + rotated, from mpv).
         // Window fills `window_scale`% of the monitor (scales both up and down).
@@ -831,6 +833,8 @@ pub fn run() -> gtk::glib::ExitCode {
         // already replaced by clicking another one).
         let load_generation: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let started_generation: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        // = started_generation when that file reported FileLoaded (its video reconfig is trustworthy)
+        let loaded_generation: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         // What was last passed to start_playback (mpv clears `path` before reporting an error)
         let current_source: Rc<RefCell<Option<(String, Option<String>)>>> = Rc::new(RefCell::new(None));
         // Toast overlay for user-visible messages (playback errors, missing files).
@@ -854,7 +858,8 @@ pub fn run() -> gtk::glib::ExitCode {
             let pending_video_show = pending_video_show.clone();
             let config = config.clone();
             let resize_pending = resize_pending.clone();
-            let resize_debounce_timer = resize_debounce_timer.clone();
+            let size_check_pending = size_check_pending.clone();
+            let applied_size = applied_size.clone();
             let load_generation = load_generation.clone();
             let current_source = current_source.clone();
             let error_toast = error_toast.clone();
@@ -872,11 +877,6 @@ pub fn run() -> gtk::glib::ExitCode {
                     for _ in 0..5 {
                         main_context.iteration(false);
                     }
-                }
-
-                // A resize scheduled for the previous file must not apply to this one
-                if let Some(id) = resize_debounce_timer.borrow_mut().take() {
-                    id.remove();
                 }
 
                 match player.try_borrow_mut() {
@@ -897,8 +897,10 @@ pub fn run() -> gtk::glib::ExitCode {
                 *has_video.borrow_mut() = true;
                 // Show video widget when the first frame is ready
                 pending_video_show.set(true);
-                // Resize window once mpv knows the display size
+                // Resize window once mpv knows this file's display size
                 resize_pending.set(true);
+                size_check_pending.set(false);
+                applied_size.set(None);
 
                 // Recent is for local files only (URLs are server-dependent)
                 if add_to_recent && !source.contains("://") {
@@ -5804,9 +5806,11 @@ pub fn run() -> gtk::glib::ExitCode {
             let schedule_subtitle_populate = schedule_subtitle_populate.clone();
             let resize_window_to_video = resize_window_to_video.clone();
             let resize_pending = resize_pending.clone();
-            let resize_debounce_timer = resize_debounce_timer.clone();
+            let size_check_pending = size_check_pending.clone();
+            let applied_size = applied_size.clone();
             let load_generation = load_generation.clone();
             let started_generation = started_generation.clone();
+            let loaded_generation = loaded_generation.clone();
             let current_source = current_source.clone();
             let error_toast = error_toast.clone();
             let render_count = render_count.clone();
@@ -5831,6 +5835,19 @@ pub fn run() -> gtk::glib::ExitCode {
                             started_generation.set(started_generation.get() + 1);
                         }
                         MpvEvent::FileLoaded => {
+                            loaded_generation.set(started_generation.get());
+                            if resize_pending.get() && loaded_generation.get() == load_generation.get() {
+                                // dwidth/dheight are still the PREVIOUS file's here — use the
+                                // container's size of this file, verify at first PlaybackRestart
+                                size_check_pending.set(true);
+                                let demux = player.try_borrow().ok().and_then(|p| p.get_demux_display_size());
+                                if let Some((w, h)) = demux {
+                                    resize_pending.set(false);
+                                    applied_size.set(Some((w, h)));
+                                    println!("Video display size from container: {}x{}", w, h);
+                                    resize_window_to_video(w, h);
+                                }
+                            }
                             update_display_fps();
                             update_title();
                             if let Ok(p) = player.try_borrow() {
@@ -5889,27 +5906,25 @@ pub fn run() -> gtk::glib::ExitCode {
                             schedule_audio_populate(30);
                             schedule_subtitle_populate(30);
                         }
-                        MpvEvent::VideoSizeChanged => {
-                            // Resize once per file. Debounce: dwidth/dheight may settle in steps
-                            // (e.g. decoder reinit when hwdec falls back to software).
-                            if resize_pending.get() {
-                                if let Some(id) = resize_debounce_timer.borrow_mut().take() {
-                                    id.remove();
-                                }
-                                let player = player.clone();
-                                let resize_window_to_video = resize_window_to_video.clone();
-                                let resize_pending = resize_pending.clone();
-                                let timer = resize_debounce_timer.clone();
-                                let id = glib::timeout_add_local_once(std::time::Duration::from_millis(100), move || {
-                                    timer.borrow_mut().take();
-                                    let size = player.try_borrow().ok().and_then(|p| p.get_display_size());
-                                    if let Some((w, h)) = size {
+                        MpvEvent::PlaybackRestart => {
+                            // First playback start of this file: dwidth/dheight are now guaranteed to
+                            // be the new file's. Resize if the container had no size, or correct it if
+                            // the decoder disagrees with the container (aspect differs > 1%).
+                            if size_check_pending.get() && loaded_generation.get() == load_generation.get() {
+                                size_check_pending.set(false);
+                                let size = player.try_borrow().ok().and_then(|p| p.get_display_size());
+                                if let Some((w, h)) = size {
+                                    let differs = match applied_size.get() {
+                                        Some((aw, ah)) => ((w as f64 / h as f64) / (aw as f64 / ah as f64) - 1.0).abs() > 0.01,
+                                        None => true,
+                                    };
+                                    if resize_pending.get() || differs {
                                         resize_pending.set(false);
+                                        applied_size.set(Some((w, h)));
                                         println!("Video display size from mpv: {}x{}", w, h);
                                         resize_window_to_video(w, h);
                                     }
-                                });
-                                *resize_debounce_timer.borrow_mut() = Some(id);
+                                }
                             }
                         }
                         MpvEvent::EndFile { reason: EndFileReason::Error, error } => {
