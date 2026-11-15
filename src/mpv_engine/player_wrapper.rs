@@ -74,6 +74,22 @@ impl PlayerWrapper {
         Ok(())
     }
 
+    /// Free the render context (GLArea unrealize). GL context must be current.
+    /// A later create_render_context() recreates it (GLArea realized again).
+    pub fn destroy_render_context(&mut self) {
+        if self.has_render_context {
+            self.mpv_wrapper.free_render_context();
+            self.has_render_context = false;
+        }
+    }
+
+    /// Orderly shutdown at app exit (GL context should be current if a render context exists)
+    pub fn shutdown(&mut self) {
+        self.mpv_wrapper.shutdown();
+        self.has_render_context = false;
+        self.initialized = false;
+    }
+
     pub fn get_mpv_wrapper_mut(&mut self) -> &mut MpvWrapper {
         &mut self.mpv_wrapper
     }

@@ -335,6 +335,31 @@ impl MpvWrapper {
         }
     }
 
+    /// Free the render context. The OpenGL context it was created with MUST be current
+    /// (GLArea::make_current) — mpv deletes its GL objects here. Safe to call twice.
+    pub fn free_render_context(&mut self) {
+        unsafe {
+            if !self.render_ctx.is_null() {
+                mpv_render_context_free(self.render_ctx);
+                self.render_ctx = ptr::null_mut();
+                println!("GL render context freed");
+            }
+        }
+    }
+
+    /// Orderly shutdown: free the render context (GL must be current) and destroy the core.
+    /// mpv_terminate_destroy waits for mpv to finish (writes watch-later if enabled).
+    pub fn shutdown(&mut self) {
+        self.free_render_context();
+        unsafe {
+            if !self.mpv_ctx.is_null() {
+                mpv_terminate_destroy(self.mpv_ctx);
+                self.mpv_ctx = ptr::null_mut();
+                println!("MPV terminated");
+            }
+        }
+    }
+
     /// Check if mpv has updates ready (call before render_frame)
     pub fn check_update(&self) -> bool {
         unsafe {
@@ -596,12 +621,14 @@ impl MpvWrapper {
 
 impl Drop for MpvWrapper {
     fn drop(&mut self) {
+        // Normally already done by shutdown() with the GL context current. Fallback only:
+        // freeing the render context without a current GL context may leak GL objects.
         unsafe {
             if !self.render_ctx.is_null() {
                 mpv_render_context_free(self.render_ctx);
             }
             if !self.mpv_ctx.is_null() {
-                mpv_destroy(self.mpv_ctx);
+                mpv_terminate_destroy(self.mpv_ctx);
             }
         }
     }

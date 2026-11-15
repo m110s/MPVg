@@ -418,6 +418,8 @@ pub fn run() -> gtk::glib::ExitCode {
 
             // Screen saver / suspend inhibit cookie (0 = not inhibited)
             let inhibit_cookie: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+            // Set on window close-request: periodic timers stop (mpv is shut down, window destroyed)
+            let closing: Rc<Cell<bool>> = Rc::new(Cell::new(false));
 
             // Chapter times for keyboard navigation
             let chapter_times: Rc<RefCell<Vec<f64>>> = Rc::new(RefCell::new(Vec::new()));
@@ -1107,14 +1109,26 @@ pub fn run() -> gtk::glib::ExitCode {
             let start_playback = start_playback.clone();
             let config = config.clone();
             move |widget| {
+                widget.make_current();
+                if let Some(e) = widget.error() {
+                    eprintln!("GLArea has no usable GL context: {}", e);
+                    return;
+                }
+
+                // Realized again (after unrealize): mpv core and timers exist, only the render
+                // context (bound to the GL context that was destroyed) has to be recreated
                 if *realize_called.borrow() {
-                    println!("WARNING: realize called AGAIN - skipping re-initialization");
+                    println!("GLArea realized again - recreating mpv render context");
+                    if let Ok(mut p) = player.try_borrow_mut() {
+                        if let Err(e) = p.create_render_context() {
+                            eprintln!("GL re-init failed: {:?}", e);
+                        }
+                    }
                     return;
                 }
                 *realize_called.borrow_mut() = true;
 
                 println!("GLArea realize - initializing MpvWrapper");
-                widget.make_current();
 
                 let mut p = player.borrow_mut();
                 if let Err(e) = p.initialize(&config.borrow()) {
@@ -1180,6 +1194,19 @@ pub fn run() -> gtk::glib::ExitCode {
                     glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
                         start_playback(&path, None, true);
                     });
+                }
+            }
+        });
+
+        // GLArea unrealize (window closed, widget re-parented, GL context lost): the render
+        // context must be freed while ITS GL context is still current (render.h). Recreated
+        // in the realize handler if the widget is realized again.
+        video_widget.connect_unrealize({
+            let player = player.clone();
+            move |widget| {
+                widget.make_current();
+                if let Ok(mut p) = player.try_borrow_mut() {
+                    p.destroy_render_context();
                 }
             }
         });
@@ -1288,7 +1315,9 @@ pub fn run() -> gtk::glib::ExitCode {
             let render_time_total = render_time_total.clone();
             let render_time_max = render_time_max.clone();
             let last_count = Cell::new(0u64);
+            let closing = closing.clone();
             glib::timeout_add_local(std::time::Duration::from_secs(5), move || {
+                if closing.get() { return glib::ControlFlow::Break; }
                 let n = render_count.get() - last_count.get();
                 last_count.set(render_count.get());
                 if let Ok(p) = player.try_borrow() {
@@ -4547,10 +4576,12 @@ pub fn run() -> gtk::glib::ExitCode {
 
         // Throttled seek: send pending seek every 50ms to avoid flooding MPV
         glib::timeout_add_local(std::time::Duration::from_millis(50), {
+            let closing = closing.clone();
             let player = player.clone();
             let pending_seek = pending_seek.clone();
             let has_video = has_video.clone();
             move || {
+                if closing.get() { return glib::ControlFlow::Break; }
                 if let Some(seek_time) = pending_seek.replace(None) {
                     if *has_video.borrow() {
                         if let Ok(mut p) = player.try_borrow_mut() {
@@ -5313,6 +5344,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         // Periodic checker - runs every 500ms to check if we should hide UI
         glib::timeout_add_local(std::time::Duration::from_millis(500), {
+            let closing = closing.clone();
             let header_bar = header_bar.clone();
             let controls_toolbar = controls_toolbar.clone();
             let controls_visible = controls_visible.clone();
@@ -5329,6 +5361,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let config = config.clone();
 
             move || {
+                if closing.get() { return glib::ControlFlow::Break; }
                 let now = std::time::Instant::now();
                 let last_activity = *last_mouse_activity.borrow();
                 let elapsed = now.duration_since(last_activity).as_secs_f64();
@@ -5796,6 +5829,7 @@ pub fn run() -> gtk::glib::ExitCode {
         // and react to them. This must NOT be in the same timer as UI updates to avoid
         // blocking the seekbar.
         glib::timeout_add_local(std::time::Duration::from_millis(16), {
+            let closing = closing.clone();
             let player = player.clone();
             let window = window.clone();
             let audio_box_ref = audio_box_ref.clone();
@@ -5821,6 +5855,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let reset_ui_to_idle = reset_ui_to_idle.clone();
             let toast_overlay = toast_overlay.clone();
             move || {
+                if closing.get() { return glib::ControlFlow::Break; }
                 let events = match player.try_borrow_mut() {
                     Ok(mut p) => {
                         p.process_events();
@@ -5964,6 +5999,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
         // Slow timer: UI updates only (250ms like Ecotube)
         glib::timeout_add_local(std::time::Duration::from_millis(250), {
+            let closing = closing.clone();
             let player = player.clone();
             let current_time_label = current_time_label.clone();
             let total_time_label = total_time_label.clone();
@@ -5980,6 +6016,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let config = config.clone();
             let eof_handled = Rc::new(Cell::new(false));
             move || {
+                if closing.get() { return glib::ControlFlow::Break; }
                 // When no video loaded, reset state and uninhibit screen saver
                 if !*has_video.borrow() {
                     last_duration.set(0.0);
@@ -6136,15 +6173,41 @@ pub fn run() -> gtk::glib::ExitCode {
         // Save playback position when window is closed (MPV's built-in watch-later)
         window.connect_close_request({
             let player = player.clone();
+            let video_widget = video_widget.clone();
+            let closing = closing.clone();
+            let inhibit_cookie = inhibit_cookie.clone();
+            let app = app.clone();
             move |_| {
-                if let Ok(p) = player.try_borrow() {
+                closing.set(true);
+                // Release the screensaver/suspend inhibit while the window still exists
+                // (doing it later from a timer, after the window is gone, crashes GTK)
+                if inhibit_cookie.get() != 0 {
+                    app.uninhibit(inhibit_cookie.get());
+                    inhibit_cookie.set(0);
+                }
+                if let Ok(mut p) = player.try_borrow_mut() {
                     p.write_watch_later_config();
+                    // Orderly mpv shutdown while the GL context still exists
+                    // (render context first, with its GL context current, then the core)
+                    if video_widget.is_realized() {
+                        video_widget.make_current();
+                    }
+                    p.shutdown();
                 }
                 glib::Propagation::Proceed
             }
         });
 
         // Single instance: register "load-file" action for loading files in existing window
+        // Quit (Ctrl+Q, GNOME standard) — goes through close-request, so mpv shuts down orderly
+        let quit_action = gio::SimpleAction::new("quit", None);
+        quit_action.connect_activate({
+            let window = window.clone();
+            move |_, _| window.close()
+        });
+        app.add_action(&quit_action);
+        app.set_accels_for_action("app.quit", &["<Control>q"]);
+
         let load_file_action = gio::SimpleAction::new("load-file", Some(&String::static_variant_type()));
         load_file_action.connect_activate({
             let start_playback = start_playback.clone();
