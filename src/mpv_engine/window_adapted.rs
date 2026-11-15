@@ -124,6 +124,51 @@ fn save_window_snapshot(window: &adw::ApplicationWindow, path: &std::path::Path)
     }
 }
 
+/// Diagnostics: render a widget (e.g. an open popover, which is its own surface) to a PNG
+fn save_widget_snapshot(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {
+    let widget = widget.as_ref();
+    let (w, h) = (widget.width(), widget.height());
+    let paintable = gtk::WidgetPaintable::new(Some(widget));
+    let snapshot = gtk::Snapshot::new();
+    paintable.snapshot(snapshot.upcast_ref::<gtk::gdk::Snapshot>(), w as f64, h as f64);
+    let (Some(node), Some(native)) = (snapshot.to_node(), widget.native()) else {
+        eprintln!("DEBUG widget snapshot: nothing to render ({}x{})", w, h);
+        return;
+    };
+    let Some(renderer) = native.renderer() else { return };
+    match renderer.render_texture(&node, None).save_to_png(path) {
+        Ok(()) => println!("DEBUG widget snapshot {} ({}x{})", path.display(), w, h),
+        Err(e) => eprintln!("DEBUG widget snapshot failed: {}", e),
+    }
+}
+
+/// Empty-state text in track menus (same style as "No recent files")
+fn empty_menu_label(text: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.add_css_class("dim-label");
+    label.set_margin_top(8);
+    label.set_margin_bottom(8);
+    label.set_margin_start(8);
+    label.set_margin_end(8);
+    label
+}
+
+/// Audio/subtitle menu row: radio button whose label is its CHILD, so the whole row is clickable
+/// (a separate label next to the button only reacted to clicks on the circle). Bold like the
+/// header popover lists, ellipsized for long titles.
+fn track_check_button(text: &str, tooltip: Option<&str>) -> gtk::CheckButton {
+    let label = gtk::Label::new(Some(text));
+    label.add_css_class("heading");
+    label.set_xalign(0.0);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.set_max_width_chars(26);
+    label.set_tooltip_text(Some(tooltip.unwrap_or(text)));
+    let btn = gtk::CheckButton::new();
+    btn.set_child(Some(&label));
+    btn.add_css_class("track-row");
+    btn
+}
+
 /// Wrap content_box in ScrolledWindow if it has many children, or set directly on popover
 fn wrap_popover_content(popover: &gtk::Popover, content_box: &gtk::Box, max_height: i32) {
     let mut count = 0;
@@ -565,15 +610,16 @@ pub fn run() -> gtk::glib::ExitCode {
         // Works the same for local files, network shares and DLNA streams (no ffprobe needed).
 
         let track_label_text = |track: &super::player_wrapper::Track| -> String {
-            // External file: mpv's title is just the leftover of the file name (e.g. "srt"),
-            // the file name itself is more useful
+            // External file: mpv's title is just the leftover of the file name (e.g. "srt")
+            // (the full file name is shown as tooltip)
             if let Some(file) = &track.external_filename {
                 let ext = file.rsplit('.').next().unwrap_or("");
                 let title = track.title.as_deref().filter(|t| !t.eq_ignore_ascii_case(ext) && !t.is_empty());
                 return match (title, &track.lang) {
-                    (Some(t), _) => format!("{} ({})", t, file),
-                    (None, Some(lang)) => format!("{} ({})", file, lang),
-                    (None, None) => file.clone(),
+                    (Some(t), Some(lang)) => format!("{} ({})", t, lang),
+                    (Some(t), None) => t.to_string(),
+                    (None, Some(lang)) => format!("External ({})", lang),
+                    (None, None) => format!("External ({})", ext.to_uppercase()),
                 };
             }
             match (&track.title, &track.lang) {
@@ -604,7 +650,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 if !*has_video.borrow() {
                     // No video: only placeholder (Load needs a video to attach to)
-                    sub_box.append(&gtk::Label::new(Some("No subtitle tracks")));
+                    sub_box.append(&empty_menu_label("No subtitle tracks"));
                     if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
                         wrap_popover_content(sub_pop, &sub_box, 450);
                     }
@@ -612,12 +658,8 @@ pub fn run() -> gtk::glib::ExitCode {
                 }
 
                 // "Disabled" option first
-                let sub_none_btn = gtk::CheckButton::new();
-                let sub_none_label = gtk::Label::new(Some("Disabled"));
-                let sub_none_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                sub_none_box.append(&sub_none_btn);
-                sub_none_box.append(&sub_none_label);
-                sub_box.append(&sub_none_box);
+                let sub_none_btn = track_check_button("Disabled", None);
+                sub_box.append(&sub_none_btn);
 
                 let subtitle_tracks = p.get_subtitle_tracks();
                 let current_sub = p.get_subtitle_track();
@@ -686,20 +728,12 @@ pub fn run() -> gtk::glib::ExitCode {
                 sub_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
                 if subtitle_tracks.is_empty() {
-                    sub_box.append(&gtk::Label::new(Some("No subtitle tracks")));
+                    sub_box.append(&empty_menu_label("No subtitle tracks"));
                 } else {
                     for track in &subtitle_tracks {
-                        let track_btn = gtk::CheckButton::new();
+                        let track_btn = track_check_button(&track_label_text(track), track.external_filename.as_deref());
                         track_btn.set_group(Some(&sub_none_btn));
                         track_btn.set_active(track.selected);
-
-                        let label = gtk::Label::new(Some(&track_label_text(track)));
-                        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                        label.set_max_width_chars(15);
-                        label.set_xalign(0.0);
-                        let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                        hbox.append(&track_btn);
-                        hbox.append(&label);
 
                         let player_clone = player.clone();
                         let track_id = track.id;
@@ -712,7 +746,7 @@ pub fn run() -> gtk::glib::ExitCode {
                             }
                         });
 
-                        sub_box.append(&hbox);
+                        sub_box.append(&track_btn);
                     }
                 }
                 println!("Populated {} subtitle tracks from MPV", subtitle_tracks.len());
@@ -743,24 +777,16 @@ pub fn run() -> gtk::glib::ExitCode {
                 drop(p);
 
                 if audio_tracks.is_empty() {
-                    audio_box.append(&gtk::Label::new(Some("No audio tracks")));
+                    audio_box.append(&empty_menu_label("No audio tracks"));
                 } else {
                     // Hidden anchor button to ensure radio button style
                     let group_anchor = gtk::CheckButton::new();
 
                     for track in &audio_tracks {
-                        let track_btn = gtk::CheckButton::new();
+                        let track_btn = track_check_button(&track_label_text(track), track.external_filename.as_deref());
                         track_btn.set_group(Some(&group_anchor));
                         // Set active BEFORE connecting the handler (don't send a command to mpv)
                         track_btn.set_active(track.selected);
-
-                        let label = gtk::Label::new(Some(&track_label_text(track)));
-                        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                        label.set_max_width_chars(30);
-                        label.set_xalign(0.0);
-                        let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                        hbox.append(&track_btn);
-                        hbox.append(&label);
 
                         let player_clone = player.clone();
                         let track_id = track.id;
@@ -773,7 +799,7 @@ pub fn run() -> gtk::glib::ExitCode {
                             }
                         });
 
-                        audio_box.append(&hbox);
+                        audio_box.append(&track_btn);
                     }
                 }
                 println!("Populated {} audio tracks from MPV", audio_tracks.len());
@@ -3021,6 +3047,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 let volume = adw::ShortcutsSection::new(Some("Volume"));
                 volume.add(adw::ShortcutsItem::new("Volume up", "plus"));
                 volume.add(adw::ShortcutsItem::new("Volume down", "minus"));
+                volume.add(adw::ShortcutsItem::new("Mute / unmute", "m"));
                 shortcuts_dialog.add(volume);
 
                 // Display
@@ -4881,7 +4908,7 @@ pub fn run() -> gtk::glib::ExitCode {
         audio_box.set_margin_end(12);
 
         // Placeholder - will be populated when video loads
-        let audio_label = gtk::Label::new(Some("No audio tracks"));
+        let audio_label = empty_menu_label("No audio tracks");
         audio_box.append(&audio_label);
 
         // Store reference for later population
@@ -4988,7 +5015,7 @@ pub fn run() -> gtk::glib::ExitCode {
         subtitle_box.set_margin_end(12);
 
         // Placeholder - will be populated when video loads (same as audio)
-        let subtitle_label = gtk::Label::new(Some("No subtitle tracks"));
+        let subtitle_label = empty_menu_label("No subtitle tracks");
         subtitle_box.append(&subtitle_label);
 
         // Store reference for later population
@@ -5082,66 +5109,72 @@ pub fn run() -> gtk::glib::ExitCode {
 
         right_controls.append(&subtitle_btn);
 
-        // Volume control - use VolumeButton which has proper icon thresholds
-        #[allow(deprecated)]
-        let volume_btn = gtk::VolumeButton::new();
-
-        // Custom embedded volume icons
-        // ScaleButton icon order: [0]=min value, [1]=max value, [2..]=intermediate
-        volume_btn.set_icons(&[
-            "mpvg-volume-muted-symbolic",   // 0% (min)
-            "mpvg-volume-high-symbolic",    // 100% (max)
-            "mpvg-volume-low-symbolic",     // ~1-50% (intermediate)
-            "mpvg-volume-medium-symbolic",  // ~51-99% (intermediate)
-        ]);
-
-        // Create adjustment for 0-100 range
-        let adjustment = gtk::Adjustment::new(100.0, 0.0, 100.0, 2.0, 10.0, 0.0);
-        volume_btn.set_adjustment(&adjustment);
-        volume_btn.set_value(100.0); // 100% default
+        // Volume control: MenuButton + popover, built like the audio/subtitle buttons (same look,
+        // same open-upward position, same click/switch behavior). Replaces the deprecated
+        // gtk::VolumeButton (own popover style, CSS hacks, +/- buttons).
+        let volume_btn = gtk::MenuButton::new();
+        volume_btn.set_icon_name("mpvg-volume-high-symbolic");
         volume_btn.set_tooltip_text(Some("Volume"));
 
-        // VolumeButton is a ScaleButton which is a MenuButton - access its popover
-        use gtk::prelude::Cast;
-        if let Some(menu_button) = volume_btn.dynamic_cast_ref::<gtk::MenuButton>() {
-            if let Some(popover) = menu_button.popover() {
-                if let Some(popover) = popover.downcast_ref::<gtk::Popover>() {
-                    popover.set_autohide(false);
+        // Single source of truth for the volume (0-100 %): slider, scroll, keys, mute all use it
+        let volume_adjustment = gtk::Adjustment::new(100.0, 0.0, 100.0, 2.0, 10.0, 0.0);
 
-                    // Store volume popover reference
-                    *volume_popover_ref.borrow_mut() = Some(popover.clone());
+        let volume_popover = gtk::Popover::new();
+        let volume_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        volume_box.set_margin_top(8);
+        volume_box.set_margin_bottom(6);
+        volume_box.set_margin_start(6);
+        volume_box.set_margin_end(6);
 
-                    // Close other popovers when volume popover opens
-                    popover.connect_show({
-                        let audio_popover_ref = audio_popover_ref.clone();
-                        let subtitle_popover_ref = subtitle_popover_ref.clone();
-                        let dlna_popover_ref = dlna_popover_ref.clone();
-                        let recent_popover_ref = recent_popover_ref.clone();
-                        let open_popover_ref = open_popover_ref.clone();
-                        move |_| {
-                            if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                                if aud_pop.is_visible() { aud_pop.popdown(); }
-                            }
-                            if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                                if sub_pop.is_visible() { sub_pop.popdown(); }
-                            }
-                            if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
-                                if dlna_pop.is_visible() { dlna_pop.popdown(); }
-                            }
-                            if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
-                                if rec_pop.is_visible() { rec_pop.popdown(); }
-                            }
-                            if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
-                                if open_pop.is_visible() { open_pop.popdown(); }
-                            }
-                        }
-                    });
+        let volume_value_label = gtk::Label::new(Some("100%"));
+        volume_value_label.add_css_class("heading");
+        volume_value_label.add_css_class("numeric");
+        volume_value_label.set_width_chars(4);
+        volume_box.append(&volume_value_label);
+
+        let volume_scale = gtk::Scale::new(gtk::Orientation::Vertical, Some(&volume_adjustment));
+        volume_scale.set_inverted(true); // 100% at the top
+        volume_scale.set_draw_value(false);
+        volume_scale.set_size_request(-1, 140);
+        volume_scale.set_halign(gtk::Align::Center);
+        volume_scale.add_css_class("volume-scale");
+        volume_box.append(&volume_scale);
+
+        let volume_mute_btn = gtk::Button::from_icon_name("mpvg-volume-muted-symbolic");
+        volume_mute_btn.add_css_class("flat");
+        volume_mute_btn.add_css_class("circular");
+        volume_mute_btn.set_halign(gtk::Align::Center);
+        volume_mute_btn.set_tooltip_text(Some("Mute (M, or right-click the volume button)"));
+        volume_box.append(&volume_mute_btn);
+
+        volume_popover.set_child(Some(&volume_box));
+        volume_btn.set_popover(Some(&volume_popover));
+        hide_tooltip_while_open(&volume_btn, &volume_popover);
+        // Same as audio/subtitle: set AFTER set_popover
+        volume_popover.set_autohide(false);
+        volume_popover.set_position(gtk::PositionType::Top);
+        volume_popover.set_has_arrow(true);
+        volume_popover.set_offset(0, -5);
+        *volume_popover_ref.borrow_mut() = Some(volume_popover.clone());
+
+        // Close other popovers when this one opens
+        volume_popover.connect_show({
+            let audio_popover_ref = audio_popover_ref.clone();
+            let subtitle_popover_ref = subtitle_popover_ref.clone();
+            let dlna_popover_ref = dlna_popover_ref.clone();
+            let recent_popover_ref = recent_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
+            move |_| {
+                for r in [&audio_popover_ref, &subtitle_popover_ref, &dlna_popover_ref, &recent_popover_ref, &open_popover_ref] {
+                    if let Some(pop) = r.borrow().as_ref() {
+                        if pop.is_visible() { pop.popdown(); }
+                    }
                 }
             }
+        });
 
-        }
-
-        // GestureClick on volume button to close other popovers (volume has special ScaleButton behavior)
+        // Left click: same switching behavior as audio/subtitle (close own popover on second
+        // click, close others and open this one with one click)
         let volume_click = gtk::GestureClick::new();
         volume_click.connect_pressed({
             let audio_popover_ref = audio_popover_ref.clone();
@@ -5150,118 +5183,139 @@ pub fn run() -> gtk::glib::ExitCode {
             let recent_popover_ref = recent_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
             let open_popover_ref = open_popover_ref.clone();
-            move |_, _, _, _| {
-                if let Some(aud_pop) = audio_popover_ref.borrow().as_ref() {
-                    if aud_pop.is_visible() { aud_pop.popdown(); }
+            let volume_popover = volume_popover.clone();
+            move |gesture, _, _, _| {
+                if volume_popover.is_visible() {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    volume_popover.popdown();
+                    return;
                 }
-                if let Some(sub_pop) = subtitle_popover_ref.borrow().as_ref() {
-                    if sub_pop.is_visible() { sub_pop.popdown(); }
+                let mut should_open = false;
+                for r in [&audio_popover_ref, &subtitle_popover_ref, &dlna_popover_ref, &recent_popover_ref, &menu_popover_ref, &open_popover_ref] {
+                    if let Some(pop) = r.borrow().as_ref() {
+                        if pop.is_visible() { pop.popdown(); should_open = true; }
+                    }
                 }
-                if let Some(dlna_pop) = dlna_popover_ref.borrow().as_ref() {
-                    if dlna_pop.is_visible() { dlna_pop.popdown(); }
-                }
-                if let Some(rec_pop) = recent_popover_ref.borrow().as_ref() {
-                    if rec_pop.is_visible() { rec_pop.popdown(); }
-                }
-                if let Some(menu_pop) = menu_popover_ref.borrow().as_ref() {
-                    if menu_pop.is_visible() { menu_pop.popdown(); }
-                }
-                if let Some(open_pop) = open_popover_ref.borrow().as_ref() {
-                    if open_pop.is_visible() { open_pop.popdown(); }
+                if should_open {
+                    let volume_popover = volume_popover.clone();
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+                        volume_popover.popup();
+                    });
                 }
             }
         });
         volume_btn.add_controller(volume_click);
 
-        // Track previous volume for mute toggle
-        let previous_volume = Rc::new(RefCell::new(100.0));
-        let is_muted = Rc::new(RefCell::new(false));
-        let osd_version = Rc::new(RefCell::new(0u32));
+        // Mute state: muted = volume 0 reached via mute; any other volume change clears it
+        let previous_volume = Rc::new(Cell::new(100.0f64));
+        let is_muted = Rc::new(Cell::new(false));
+        let osd_version = Rc::new(Cell::new(0u32));
 
-        volume_btn.connect_value_changed({
+        volume_adjustment.connect_value_changed({
             let player = player.clone();
             let is_muted = is_muted.clone();
             let previous_volume = previous_volume.clone();
             let volume_osd = volume_osd.clone();
             let osd_version = osd_version.clone();
-            move |_, value| {
-                // If not muted and value changed, update previous volume
-                if !*is_muted.borrow() && value > 0.0 {
-                    *previous_volume.borrow_mut() = value;
+            let volume_btn = volume_btn.clone();
+            let volume_value_label = volume_value_label.clone();
+            move |adj| {
+                let value = adj.value();
+                if value > 0.0 {
+                    // Moving the slider / scrolling / keys while muted = unmuted
+                    is_muted.set(false);
+                    previous_volume.set(value);
                 }
 
                 if let Ok(mut p) = player.try_borrow_mut() {
                     let _ = p.set_volume(value / 100.0); // Convert to 0.0-1.0
                 }
 
-                // Show OSD
-                volume_osd.set_text(&format!("Volume: {}%", value as i32));
+                let icon = if value <= 0.0 {
+                    "mpvg-volume-muted-symbolic"
+                } else if value < 34.0 {
+                    "mpvg-volume-low-symbolic"
+                } else if value < 67.0 {
+                    "mpvg-volume-medium-symbolic"
+                } else {
+                    "mpvg-volume-high-symbolic"
+                };
+                volume_btn.set_icon_name(icon);
+                volume_value_label.set_text(&format!("{}%", value.round() as i32));
+
+                // Show OSD, hide after 1 second (version check: only the latest change hides it)
+                if value <= 0.0 {
+                    volume_osd.set_text("Muted");
+                } else {
+                    volume_osd.set_text(&format!("Volume: {}%", value.round() as i32));
+                }
                 volume_osd.set_visible(true);
-
-                // Increment version to invalidate previous timer
-                let current_version = *osd_version.borrow() + 1;
-                *osd_version.borrow_mut() = current_version;
-
-                // Hide OSD after 1 second (check version to see if still valid)
-                glib::timeout_add_seconds_local(1, {
-                    let volume_osd = volume_osd.clone();
-                    let osd_version = osd_version.clone();
-                    move || {
-                        // Only hide if this is still the current version
-                        if *osd_version.borrow() == current_version {
-                            volume_osd.set_visible(false);
-                        }
-                        glib::ControlFlow::Break
+                let current_version = osd_version.get() + 1;
+                osd_version.set(current_version);
+                let volume_osd = volume_osd.clone();
+                let osd_version = osd_version.clone();
+                glib::timeout_add_seconds_local_once(1, move || {
+                    if osd_version.get() == current_version {
+                        volume_osd.set_visible(false);
                     }
                 });
             }
         });
 
-        // Right-click to mute/unmute
-        let volume_gesture = gtk::GestureClick::new();
-        volume_gesture.set_button(3); // Right mouse button
-        volume_gesture.connect_pressed({
-            let volume_btn = volume_btn.clone();
+        // Mute toggle (right-click on the button, or the mute button in the popover)
+        let toggle_mute: Rc<dyn Fn()> = Rc::new({
+            let volume_adjustment = volume_adjustment.clone();
             let is_muted = is_muted.clone();
             let previous_volume = previous_volume.clone();
-            move |_, _, _, _| {
-                if *is_muted.borrow() {
-                    // Unmute - restore previous volume
-                    volume_btn.set_value(*previous_volume.borrow());
-                    *is_muted.borrow_mut() = false;
+            move || {
+                if is_muted.get() || volume_adjustment.value() <= 0.0 {
+                    let restore = if previous_volume.get() > 0.0 { previous_volume.get() } else { 50.0 };
+                    volume_adjustment.set_value(restore);
                 } else {
-                    // Mute - save current and set to 0
-                    *previous_volume.borrow_mut() = volume_btn.value();
-                    volume_btn.set_value(0.0);
-                    *is_muted.borrow_mut() = true;
+                    previous_volume.set(volume_adjustment.value());
+                    volume_adjustment.set_value(0.0);
+                    is_muted.set(true);
                 }
             }
         });
+        volume_mute_btn.connect_clicked({
+            let toggle_mute = toggle_mute.clone();
+            move |_| toggle_mute()
+        });
+        let volume_gesture = gtk::GestureClick::new();
+        volume_gesture.set_button(3); // Right mouse button
+        volume_gesture.connect_pressed({
+            let toggle_mute = toggle_mute.clone();
+            move |_, _, _, _| toggle_mute()
+        });
         volume_btn.add_controller(volume_gesture);
 
-        let popup = volume_btn.popup().downcast::<gtk::Popover>().unwrap();
-        hide_tooltip_while_open(&volume_btn, &popup);
-        popup.set_position(gtk::PositionType::Top);
-        popup.set_has_arrow(true);
-        popup.set_offset(0, -5); // Move 5px more up
-
-        // Store volume popover reference for auto-hide check
-        *volume_popover_ref.borrow_mut() = Some(popup.clone());
+        // Scroll on the volume button changes the volume (like the old VolumeButton did)
+        let volume_btn_scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        volume_btn_scroll.connect_scroll({
+            let volume_adjustment = volume_adjustment.clone();
+            move |_, _dx, dy| {
+                let current = volume_adjustment.value();
+                volume_adjustment.set_value(if dy < 0.0 { (current + 2.0).min(100.0) } else { (current - 2.0).max(0.0) });
+                glib::Propagation::Stop
+            }
+        });
+        volume_btn.add_controller(volume_btn_scroll);
 
         right_controls.append(&volume_btn);
 
         // Scroll wheel on video to control volume
         let video_scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         video_scroll.connect_scroll({
-            let volume_btn = volume_btn.clone();
+            let volume_adjustment = volume_adjustment.clone();
             move |_, _dx, dy| {
-                let current = volume_btn.value();
+                let current = volume_adjustment.value();
                 if dy < 0.0 {
                     // Scroll up - increase volume
-                    volume_btn.set_value((current + 2.0).min(100.0));
+                    volume_adjustment.set_value((current + 2.0).min(100.0));
                 } else {
                     // Scroll down - decrease volume
-                    volume_btn.set_value((current - 2.0).max(0.0));
+                    volume_adjustment.set_value((current - 2.0).max(0.0));
                 }
                 glib::Propagation::Stop
             }
@@ -5608,12 +5662,25 @@ pub fn run() -> gtk::glib::ExitCode {
         let key_controller = gtk::EventControllerKey::new();
         key_controller.connect_key_pressed({
             let player = player.clone();
+            let toggle_mute = toggle_mute.clone();
+            let audio_popover_ref = audio_popover_ref.clone();
+            let subtitle_popover_ref = subtitle_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
+            let recent_popover_ref = recent_popover_ref.clone();
+            let dlna_popover_ref = dlna_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
             let has_video = has_video.clone();
             let window = window.clone();
-            let volume_btn = volume_btn.clone();
+            let volume_adjustment = volume_adjustment.clone();
             let chapter_times = chapter_times.clone();
             move |_, keyval, _keycode, _state| {
                 let mut handled = false;
+
+                // M: mute / unmute (same key as mpv)
+                if keyval == gtk::gdk::Key::m || keyval == gtk::gdk::Key::M {
+                    toggle_mute();
+                    return glib::Propagation::Stop;
+                }
 
                 // F key for fullscreen (works always)
                 if keyval == gtk::gdk::Key::f || keyval == gtk::gdk::Key::F {
@@ -5640,13 +5707,13 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 // +/- keys for volume control (works always)
                 if !handled && (keyval == gtk::gdk::Key::plus || keyval == gtk::gdk::Key::equal || keyval == gtk::gdk::Key::KP_Add) {
-                    let current = volume_btn.value();
-                    volume_btn.set_value((current + 2.0).min(100.0));
+                    let current = volume_adjustment.value();
+                    volume_adjustment.set_value((current + 2.0).min(100.0));
                     handled = true;
                 }
                 if !handled && (keyval == gtk::gdk::Key::minus || keyval == gtk::gdk::Key::KP_Subtract) {
-                    let current = volume_btn.value();
-                    volume_btn.set_value((current - 2.0).max(0.0));
+                    let current = volume_adjustment.value();
+                    volume_adjustment.set_value((current - 2.0).max(0.0));
                     handled = true;
                 }
 
@@ -5851,6 +5918,13 @@ pub fn run() -> gtk::glib::ExitCode {
             let debug_frame_request = debug_frame_request.clone();
             let video_widget = video_widget.clone();
             let update_display_fps = update_display_fps.clone();
+            let audio_popover_ref = audio_popover_ref.clone();
+            let subtitle_popover_ref = subtitle_popover_ref.clone();
+            let volume_popover_ref = volume_popover_ref.clone();
+            let open_popover_ref = open_popover_ref.clone();
+            let recent_popover_ref = recent_popover_ref.clone();
+            let dlna_popover_ref = dlna_popover_ref.clone();
+            let menu_popover_ref = menu_popover_ref.clone();
             let current_video_path = current_video_path.clone();
             let reset_ui_to_idle = reset_ui_to_idle.clone();
             let toast_overlay = toast_overlay.clone();
@@ -5907,6 +5981,13 @@ pub fn run() -> gtk::glib::ExitCode {
                                 let render_count = render_count.clone();
                                 let debug_frame_request = debug_frame_request.clone();
                                 let video_widget = video_widget.clone();
+                                let audio_popover_ref = audio_popover_ref.clone();
+                                let subtitle_popover_ref = subtitle_popover_ref.clone();
+                                let volume_popover_ref = volume_popover_ref.clone();
+                                let open_popover_ref = open_popover_ref.clone();
+                                let recent_popover_ref = recent_popover_ref.clone();
+                                let dlna_popover_ref = dlna_popover_ref.clone();
+                                let menu_popover_ref = menu_popover_ref.clone();
                                 let audio_box_ref = audio_box_ref.clone();
                                 let subtitle_box_ref = subtitle_box_ref.clone();
                                 let title_label_ref = title_label_ref.clone();
@@ -5932,6 +6013,34 @@ pub fn run() -> gtk::glib::ExitCode {
                                     *debug_frame_request.borrow_mut() =
                                         Some(std::path::Path::new(&dir).join(format!("load-{:02}-frame.png", n)));
                                     video_widget.queue_render();
+                                    // MPVG_DEBUG_POPOVERS="audio,subtitle,volume": open each, snapshot it
+                                    if let Ok(list) = std::env::var("MPVG_DEBUG_POPOVERS") {
+                                        let pops: Vec<(String, Option<gtk::Popover>)> = list.split(',').map(|name| {
+                                            let r = match name {
+                                                "audio" => audio_popover_ref.borrow().clone(),
+                                                "subtitle" => subtitle_popover_ref.borrow().clone(),
+                                                "volume" => volume_popover_ref.borrow().clone(),
+                                                "open" => open_popover_ref.borrow().clone(),
+                                                "recent" => recent_popover_ref.borrow().clone(),
+                                                "dlna" => dlna_popover_ref.borrow().clone(),
+                                                "menu" => menu_popover_ref.borrow().clone(),
+                                                _ => None,
+                                            };
+                                            (name.to_string(), r)
+                                        }).collect();
+                                        for (i, (name, pop)) in pops.into_iter().enumerate() {
+                                            let Some(pop) = pop else { continue };
+                                            let dir = dir.clone();
+                                            glib::timeout_add_local_once(std::time::Duration::from_millis(1200 * i as u64 + 300), move || {
+                                                pop.popup();
+                                                let path = std::path::Path::new(&dir).join(format!("popover-{}.png", name));
+                                                glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
+                                                    save_widget_snapshot(&pop, &path);
+                                                    pop.popdown();
+                                                });
+                                            });
+                                        }
+                                    }
                                 });
                             }
                         }

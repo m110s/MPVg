@@ -3,7 +3,6 @@
 pub fn generate_css(bar_opacity: i32, edge_to_edge: bool, popover_opacity: i32) -> String {
     let pop_alpha = popover_opacity as f64 / 100.0;
     let pop_border_alpha = (pop_alpha * 0.38).min(0.25);  // 0.25 at 65%
-    let pop_shadow_alpha = (pop_alpha * 1.08).min(0.7);   // 0.7 at 65%
     // Bar-specific styles depend on mode
     let bar_css = if edge_to_edge {
         // Edge-to-edge mode: no margin, no border-radius, gradient shadow background
@@ -242,49 +241,39 @@ popover.background separator {{
     background: rgba(255, 255, 255, 0.1);
 }}
 
-/* Volume Button popup - koristi OSD stil za floating popover */
-volumebutton popover.osd {{
-    background: rgba(0, 0, 0, {pop_alpha});
-    border: 1px solid rgba(255, 255, 255, {pop_border_alpha});
-    border-radius: 12px;
-    padding: 12px;
-    margin: 6px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, {pop_shadow_alpha});
-}}
-
-/* Forsiraj volume popup da bude iznad */
-volumebutton popover {{
-    margin-top: -80px;
-}}
-
-volumebutton popover.osd * {{
-    color: #ffffff;
-    background: transparent;
-}}
-
-volumebutton popover.osd scale {{
-    background: transparent;
-    min-width: 120px;
-}}
-
-volumebutton popover.osd scale trough {{
+/* Volume popover slider — same look as the seekbar (white highlight, round white knob) */
+popover.background scale.volume-scale trough {{
     background: rgba(255, 255, 255, 0.2);
-    border-radius: 3px;
-    min-height: 6px;
+    border-radius: 2px;
+    min-width: 4px;
 }}
 
-volumebutton popover.osd scale highlight {{
-    background: linear-gradient(0deg, #3584e4, #1c71d8);
-    border-radius: 3px;
-}}
-
-volumebutton popover.osd scale slider {{
+popover.background scale.volume-scale highlight {{
     background: #ffffff;
-    border: 2px solid rgba(0, 0, 0, 0.3);
+    border-radius: 2px;
+}}
+
+popover.background scale.volume-scale slider {{
+    background: #ffffff;
     border-radius: 50%;
-    min-width: 18px;
-    min-height: 18px;
+    min-width: 16px;
+    min-height: 16px;
     margin: -6px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}}
+
+/* Audio/subtitle track rows: whole row clickable, hover like the header popover lists */
+popover.background checkbutton.track-row {{
+    padding: 4px 8px;
+    border-radius: 6px;
+}}
+
+popover.background checkbutton.track-row:hover {{
+    background: rgba(255, 255, 255, 0.1);
+}}
+
+popover.background checkbutton.track-row:active {{
+    background: rgba(255, 255, 255, 0.15);
 }}
 
 /* AdwOverlaySplitView styling - kao u Celluloid */
