@@ -965,11 +965,15 @@ mod tests {
     use std::time::{Duration, Instant};
 
     /// Generate test media once into a temp dir. Returns None if ffmpeg is unavailable.
+    /// Tests run in parallel threads: generation is guarded by a OnceLock, otherwise two tests
+    /// could write/read the same file at the same time (flaky failures).
     fn media_dir() -> Option<PathBuf> {
+        static MEDIA: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        MEDIA.get_or_init(generate_media).clone()
+    }
+
+    fn generate_media() -> Option<PathBuf> {
         let dir = std::env::temp_dir().join(format!("mpvg-engine-tests-{}", std::process::id()));
-        if dir.join("done").exists() {
-            return Some(dir);
-        }
         std::fs::create_dir_all(&dir).ok()?;
         let ff = |args: &[&str]| -> bool {
             Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).current_dir(&dir)
@@ -998,7 +1002,6 @@ mod tests {
         // Random bytes with a video extension: mpv must report an error, not "success"
         let junk: Vec<u8> = (0..200_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
         std::fs::write(dir.join("broken.mkv"), junk).ok()?;
-        std::fs::write(dir.join("done"), "").ok()?;
         Some(dir)
     }
 
