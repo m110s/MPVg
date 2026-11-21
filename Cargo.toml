@@ -12,8 +12,6 @@ links = "GL"
 # GTK4 i libadwaita - ažurirane verzije
 gtk = { version = "0.10", package = "gtk4", features = ["v4_18"] }
 libadwaita = { version = "0.8", features = ["v1_8"] }
-glib = "0.20"
-gio = "0.20"
 
 # Video processing - stabilniji mpv wrapper
 libmpv-sys = "3.1.0"
@@ -21,21 +19,17 @@ libc = "0.2"
 
 # Za OpenGL context
 gl = "0.14"
-libloading = "0.8"
 
 # DLNA support - UPnP client for DLNA server browsing
 rupnp = "3.0"
 tokio = { version = "1.0", features = ["rt-multi-thread", "macros", "time"] }
-reqwest = "0.11"
-url = "2.4"
 futures-util = "0.3"
 roxmltree = "0.19"  # XML parser for DIDL-Lite
 
 # Async - minimal only
-async-channel = "2.0"  # Keep for other modules
+async-channel = "2.0"  # Thumbnailer worker → UI
 
 # Utilities
-anyhow = "1.0"
 log = "0.4"
 env_logger = "0.10"
 serde = { version = "1.0", features = ["derive"] }
@@ -50,6 +44,3 @@ default = []
 [[bin]]
 name = "mpvg"
 path = "src/main.rs"
-
-[build-dependencies]
-pkg-config = "0.3"

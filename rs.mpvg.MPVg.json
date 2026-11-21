@@ -95,26 +95,6 @@
             ]
         },
         {
-            "name": "ffmpegthumbnailer",
-            "buildsystem": "cmake-ninja",
-            "config-opts": [
-                "-DCMAKE_BUILD_TYPE=Release",
-                "-DCMAKE_PREFIX_PATH=/app",
-                "-DCMAKE_LIBRARY_PATH=/app/lib",
-                "-DENABLE_TESTS=OFF",
-                "-DENABLE_GIO=OFF",
-                "-DENABLE_THUMBNAILER=OFF"
-            ],
-            "cleanup": ["/include", "/lib/pkgconfig", "/share/man"],
-            "sources": [
-                {
-                    "type": "archive",
-                    "url": "https://github.com/dirkvdb/ffmpegthumbnailer/archive/refs/tags/v2.4.1.tar.gz",
-                    "sha256": "779ff290a2b874fc889b28aa4c89fb5d1dbc9a15ee1d09524ed346bd83a4d920"
-                }
-            ]
-        },
-        {
             "name": "libplacebo",
             "buildsystem": "meson",
             "cleanup": ["/include", "/lib/pkgconfig"],
@@ -183,7 +163,7 @@
                 }
             },
             "build-commands": [
-                "mkdir -p ${CARGO_HOME} && printf '[source.crates-io]\\nreplace-with = \"vendored-sources\"\\n\\n[source.vendored-sources]\\ndirectory = \"cargo/vendor\"\\n' > ${CARGO_HOME}/config.toml",
+                "if [ -f ${CARGO_HOME}/config ]; then mv ${CARGO_HOME}/config ${CARGO_HOME}/config.toml; fi",
                 "cargo --offline build --release",
                 "install -Dm755 target/release/mpvg /app/bin/mpvg",
                 "install -Dm644 data/rs.mpvg.MPVg.desktop /app/share/applications/rs.mpvg.MPVg.desktop",
