@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::process::Command;
 use super::player_wrapper::PlayerWrapper as Player;
 use super::mpv_wrapper::{EndFileReason, MpvEvent};
+use super::thumbnailer::{Thumb, Thumbnailer};
 
 const APP_ID: &str = "rs.mpvg.MPVg";
 
@@ -99,6 +100,44 @@ fn hide_tooltip_while_open(button: &impl IsA<gtk::Widget>, popover: &gtk::Popove
             button.set_tooltip_text(Some(&text));
         }
     });
+}
+
+/// Seekbar preview thumbnail width (logical pixels)
+const THUMB_WIDTH: i32 = 256;
+
+/// Diagnostics (MPVG_DEBUG_SLOW): prints when a main-thread section took longer than 15ms.
+/// `let _g = SlowGuard::new("name");` at the start of a callback.
+struct SlowGuard(&'static str, std::time::Instant);
+impl SlowGuard {
+    fn new(name: &'static str) -> Self { SlowGuard(name, std::time::Instant::now()) }
+}
+impl Drop for SlowGuard {
+    fn drop(&mut self) {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *ON.get_or_init(|| std::env::var("MPVG_DEBUG_SLOW").is_ok()) {
+            let ms = self.1.elapsed().as_secs_f64() * 1000.0;
+            if ms > 15.0 {
+                println!("SLOW {}: {:.0}ms", self.0, ms);
+            }
+        }
+    }
+}
+
+/// True if the pointer is currently over one of `widgets` (or their children) in `window`.
+/// Asks GDK for the real pointer position instead of tracking enter/leave: crossing events are
+/// lost when a widget/popover/dialog disappears under the pointer, leaving a stale "over UI" state.
+/// On Wayland `device_position` returns None when the pointer is not over the window surface
+/// (e.g. over a popover — callers treat visible popovers separately — or outside the window).
+fn pointer_over_any(window: &adw::ApplicationWindow, widgets: &[&gtk::Widget]) -> bool {
+    let Some(surface) = window.surface() else { return false };
+    let Some(pointer) = gtk::prelude::WidgetExt::display(window).default_seat().and_then(|s| s.pointer()) else {
+        return false;
+    };
+    let Some((sx, sy, _)) = surface.device_position(&pointer) else { return false };
+    // Surface coordinates include client-side shadow margins; convert to window coordinates
+    let (tx, ty) = window.surface_transform();
+    let Some(target) = window.pick(sx - tx, sy - ty, gtk::PickFlags::DEFAULT) else { return false };
+    widgets.iter().any(|w| target == **w || target.is_ancestor(*w))
 }
 
 /// Diagnostics: render the window (exactly what is on screen, incl. the video frame)
@@ -872,6 +911,8 @@ pub fn run() -> gtk::glib::ExitCode {
         let error_toast: Rc<RefCell<Option<adw::Toast>>> = Rc::new(RefCell::new(None));
         // Diagnostics: number of GLArea render callbacks (MPVG_DEBUG_SNAPSHOT_DIR)
         let render_count: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        // Diagnostics: number of PlaybackRestart events (MPVG_DEBUG_SCRUB — frames shown while scrubbing)
+        let restart_count: Rc<Cell<u64>> = Rc::new(Cell::new(0));
 
         // Single entry point for playing anything (local file, network share, DLNA URL).
         // Everything that depends on the file being opened (title, tracks, window size,
@@ -973,7 +1014,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 // Only respond if video is loaded
                 if *has_video.borrow() {
                     if let Ok(mut p) = player.try_borrow_mut() {
-                        if p.is_paused() {
+                        if p.observed().paused {
                             let _ = p.play();
                         } else {
                             let _ = p.pause();
@@ -1185,6 +1226,7 @@ pub fn run() -> gtk::glib::ExitCode {
                     let video_stack = video_stack.clone();
                     let player = player.clone();
                     move || {
+                        let _slow = SlowGuard::new("render-check-4ms");
                         let Some(video_widget) = video_widget_weak.upgrade() else {
                             return glib::ControlFlow::Break;
                         };
@@ -1262,6 +1304,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let render_time_max = render_time_max.clone();
             let debug_frame_request = debug_frame_request.clone();
             move |widget, _context| {
+                let _slow = SlowGuard::new("render");
                 render_count.set(render_count.get() + 1);
                 let width = widget.width();
                 let height = widget.height();
@@ -1342,6 +1385,19 @@ pub fn run() -> gtk::glib::ExitCode {
                 glib::Propagation::Stop
             }
         });
+
+        // MPVG_DEBUG_SLOW heartbeat: main loop gaps > 50ms (stalls outside guarded callbacks)
+        if std::env::var("MPVG_DEBUG_SLOW").is_ok() {
+            let last = Cell::new(std::time::Instant::now());
+            glib::timeout_add_local(std::time::Duration::from_millis(10), move || {
+                let gap = last.get().elapsed().as_secs_f64() * 1000.0;
+                if gap > 50.0 {
+                    println!("SLOW main-loop gap: {:.0}ms", gap);
+                }
+                last.set(std::time::Instant::now());
+                glib::ControlFlow::Continue
+            });
+        }
 
         if debug_stats {
             let player = player.clone();
@@ -1947,9 +2003,6 @@ pub fn run() -> gtk::glib::ExitCode {
         open_button.add_controller(open_click);
 
         header_bar.pack_start(&open_button);
-
-        // Track if mouse is over UI elements (for auto-hide logic)
-        let mouse_over_ui = Rc::new(RefCell::new(false));
 
         // Helper function to populate listbox with DLNA items
         let populate_dlna_listbox: Rc<dyn Fn(&gtk::ListBox, &[DlnaItem])> = Rc::new(|listbox: &gtk::ListBox, items: &[DlnaItem]| {
@@ -2943,22 +2996,6 @@ pub fn run() -> gtk::glib::ExitCode {
                 gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
             }
         });
-
-        // Add motion controller to recent popover for UI auto-hide
-        let recent_popover_motion = gtk::EventControllerMotion::new();
-        recent_popover_motion.connect_enter({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_, _, _| {
-                *mouse_over_ui.borrow_mut() = true;
-            }
-        });
-        recent_popover_motion.connect_leave({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_| {
-                *mouse_over_ui.borrow_mut() = false;
-            }
-        });
-        recent_popover.add_controller(recent_popover_motion);
 
         // GestureClick on Recent button to close other popovers and manually open Recent
         let recent_click = gtk::GestureClick::new();
@@ -4391,22 +4428,6 @@ pub fn run() -> gtk::glib::ExitCode {
         hide_tooltip_while_open(&menu_button, &menu_popover);
         *menu_popover_ref.borrow_mut() = Some(menu_popover.clone());
 
-        // Motion controller for hamburger menu popover (prevents UI auto-hide)
-        let menu_popover_motion = gtk::EventControllerMotion::new();
-        menu_popover_motion.connect_enter({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_, _, _| {
-                *mouse_over_ui.borrow_mut() = true;
-            }
-        });
-        menu_popover_motion.connect_leave({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_| {
-                *mouse_over_ui.borrow_mut() = false;
-            }
-        });
-        menu_popover.add_controller(menu_popover_motion);
-
         // GestureClick for cross-popover close on hamburger button
         let menu_gesture = gtk::GestureClick::new();
         menu_gesture.connect_pressed({
@@ -4548,7 +4569,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 }
 
                 if let Ok(mut p) = player.try_borrow_mut() {
-                    if p.is_paused() {
+                    if p.observed().paused {
                         let _ = p.play();
                         play_pause_btn.set_icon_name("mpvg-pause-symbolic");
                     } else {
@@ -4597,43 +4618,89 @@ pub fn run() -> gtk::glib::ExitCode {
         seek_bar.set_can_focus(false);
         seek_bar.set_sensitive(false); // Disabled until video is loaded
 
-        // change-value: only fires on USER interaction (drag, click, keyboard)
-        // NOT fired by programmatic set_value() — no user_seeking flag needed
-        // Store pending seek value, throttle timer sends actual seek command
-        let pending_seek = Rc::new(Cell::new(None::<f64>));
+        // Seeking from the seekbar works like mpv's OSC:
+        // - while dragging: every change is sent immediately as a KEYFRAME seek (fast — mpv shows
+        //   a frame right away; a pending seek is replaced by the newer one inside mpv, and mpv
+        //   shows a frame before starting the next one, so the picture follows the knob)
+        // - on button release: one EXACT seek to the final position
+        // - other changes (scroll wheel): exact seek
+        // Old approach (exact hr-seek every 50ms) was choppy: each exact seek decodes from the
+        // previous keyframe, a newer seek aborted it before a frame was shown → big jumps.
+        let seek_dragging = Rc::new(Cell::new(false));
+        let last_drag_seek = Rc::new(Cell::new(None::<f64>));
+        // Position updates (250ms timer) must not move the knob while dragging, nor shortly after
+        // the release until mpv finished the exact seek (time-pos is still the old position).
+        let seek_hold_until = Rc::new(Cell::new(None::<std::time::Instant>));
 
-        seek_bar.connect_change_value({
+        let send_seek = {
+            let player = player.clone();
             let has_video = has_video.clone();
-            let pending_seek = pending_seek.clone();
-            move |_scale, _scroll_type, value| {
-                if *has_video.borrow() {
-                    pending_seek.set(Some(value));
+            let seek_hold_until = seek_hold_until.clone();
+            move |time: f64, exact: bool| {
+                if !*has_video.borrow() { return; }
+                seek_hold_until.set(Some(std::time::Instant::now() + std::time::Duration::from_millis(500)));
+                if let Ok(mut p) = player.try_borrow_mut() {
+                    // Drain MPV event queue before sending a new seek (async replies accumulate)
+                    p.process_events();
+                    let _ = p.seek_to(time, exact);
+                }
+            }
+        };
+
+        // change-value: only fires on USER interaction (drag, click, scroll) — NOT on set_value()
+        seek_bar.connect_change_value({
+            let seek_dragging = seek_dragging.clone();
+            let last_drag_seek = last_drag_seek.clone();
+            let send_seek = send_seek.clone();
+            move |scale, _scroll_type, value| {
+                // GTK may report a value outside the range (it clamps later)
+                let adj = scale.adjustment();
+                let value = value.clamp(adj.lower(), adj.upper());
+                if seek_dragging.get() {
+                    // Mouse events may pile up — skip identical seeks (like the OSC)
+                    if last_drag_seek.get() != Some(value) {
+                        last_drag_seek.set(Some(value));
+                        send_seek(value, false);
+                    }
+                } else {
+                    send_seek(value, true);
                 }
                 glib::Propagation::Proceed
             }
         });
 
-        // Throttled seek: send pending seek every 50ms to avoid flooding MPV
-        glib::timeout_add_local(std::time::Duration::from_millis(50), {
-            let closing = closing.clone();
-            let player = player.clone();
-            let pending_seek = pending_seek.clone();
-            let has_video = has_video.clone();
-            move || {
-                if closing.get() { return glib::ControlFlow::Break; }
-                if let Some(seek_time) = pending_seek.replace(None) {
-                    if *has_video.borrow() {
-                        if let Ok(mut p) = player.try_borrow_mut() {
-                            // Drain MPV event queue before sending new seek
-                            // Prevents async reply events from accumulating
-                            p.process_events();
-                            let _ = p.set_time_pos(seek_time);
+        // Button press/release on the seekbar. EventControllerLegacy in the capture phase sees the
+        // raw events before GtkRange's own gestures (which would cancel a GestureClick/Drag of ours).
+        let seek_buttons = gtk::EventControllerLegacy::new();
+        seek_buttons.set_propagation_phase(gtk::PropagationPhase::Capture);
+        seek_buttons.connect_event({
+            let seek_bar = seek_bar.clone();
+            let seek_dragging = seek_dragging.clone();
+            let last_drag_seek = last_drag_seek.clone();
+            let send_seek = send_seek.clone();
+            move |_, event| {
+                let primary = event
+                    .downcast_ref::<gtk::gdk::ButtonEvent>()
+                    .map_or(false, |b| b.button() == gtk::gdk::BUTTON_PRIMARY);
+                match event.event_type() {
+                    gtk::gdk::EventType::ButtonPress if primary => {
+                        seek_dragging.set(true);
+                        last_drag_seek.set(None);
+                    }
+                    gtk::gdk::EventType::ButtonRelease if primary && seek_dragging.get() => {
+                        seek_dragging.set(false);
+                        // Land exactly where the knob was released (only if the user moved it)
+                        if last_drag_seek.replace(None).is_some() {
+                            send_seek(seek_bar.value(), true);
                         }
                     }
+                    _ => {}
                 }
-                glib::ControlFlow::Continue
+                glib::Propagation::Proceed
             }
         });
+        seek_bar.add_controller(seek_buttons);
+
 
         let total_time_label = gtk::Label::new(Some("00:00"));
         total_time_label.add_css_class("numeric");
@@ -4662,8 +4729,8 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 // Update label immediately
                 if let Ok(p) = player.try_borrow() {
-                    let duration = p.get_duration();
-                    let time_pos = p.get_time_pos();
+                    let duration = p.observed().duration;
+                    let time_pos = p.observed().time_pos;
                     if duration > 0.0 {
                         let show_hours = duration >= 3600.0;
                         if *mode {
@@ -4741,20 +4808,115 @@ pub fn run() -> gtk::glib::ExitCode {
         seek_popover.set_can_focus(false);
         seek_popover.add_css_class("seek-preview-popover");
 
+        // Popover SIZE MUST STAY CONSTANT while it is open: when its minimum size grows, GTK closes
+        // it by itself (gtk_popover_native_layout → is_acceptable_size → popdown). That was the
+        // "preview disappears at the first chapter mark" bug: the label went from 1 line (time)
+        // to 2 lines (chapter title + time). Hence: separate chapter label that keeps its line
+        // (" " when there is no title), ellipsized so a long title can't widen the popover.
         let popover_content = gtk::Box::new(gtk::Orientation::Vertical, 4);
         let popover_image = gtk::Picture::new();
-        popover_image.set_size_request(256, 144);
+        popover_image.set_size_request(THUMB_WIDTH, 144);
+        let popover_chapter = gtk::Label::new(None);
+        popover_chapter.add_css_class("heading");
+        popover_chapter.set_halign(gtk::Align::Center);
+        popover_chapter.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        popover_chapter.set_max_width_chars(28);
+        popover_chapter.set_visible(false);
         let popover_label = gtk::Label::new(None);
-        popover_label.set_justify(gtk::Justification::Center);
         popover_label.set_halign(gtk::Align::Center);
         popover_content.append(&popover_image);
+        popover_content.append(&popover_chapter);
         popover_content.append(&popover_label);
         seek_popover.set_child(Some(&popover_content));
 
-        // Shared state for thumbnail generation
-        let current_video_path: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        // Thumbnails from a second mpv instance in a worker thread (see thumbnailer.rs)
         let last_thumb_time: Rc<Cell<f64>> = Rc::new(Cell::new(-1.0));
-        let thumb_pending: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let (thumb_tx, thumb_rx) = async_channel::unbounded::<Thumb>();
+        let thumbnailer = Rc::new(RefCell::new(Thumbnailer::new(thumb_tx)));
+        // Diagnostics: MPVG_DEBUG_HOVER — log seekbar hover / preview popover / thumbnail state
+        let debug_hover = std::env::var("MPVG_DEBUG_HOVER").is_ok();
+        // Request time per id (debug: thumbnail latency)
+        let thumb_requested: Rc<RefCell<std::collections::HashMap<u64, std::time::Instant>>> = Rc::default();
+        let thumbs_received = Rc::new(Cell::new(0u64)); // diagnostics (MPVG_DEBUG_SCRUB)
+        // How long the last thumbnail took to make (drag throttle adapts to slow sources)
+        let thumb_took = Rc::new(Cell::new(std::time::Duration::ZERO));
+        glib::spawn_future_local({
+            let popover_image = popover_image.clone();
+            let thumb_requested = thumb_requested.clone();
+            let thumbs_received = thumbs_received.clone();
+            let thumb_took = thumb_took.clone();
+            async move {
+                while let Ok(t) = thumb_rx.recv().await {
+                    thumbs_received.set(thumbs_received.get() + 1);
+                    thumb_took.set(t.took);
+                    if debug_hover {
+                        let mut req = thumb_requested.borrow_mut();
+                        let ms = req.get(&t.id).map(|i| i.elapsed().as_secs_f64() * 1000.0).unwrap_or(-1.0);
+                        let skipped = req.keys().filter(|k| **k < t.id).count();
+                        req.retain(|k, _| *k > t.id);
+                        println!("HOVER thumb id={} {}x{} in {:.0}ms ({} older requests skipped)", t.id, t.width, t.height, ms, skipped);
+                    }
+                    let bytes = glib::Bytes::from_owned(t.data);
+                    let texture = gtk::gdk::MemoryTexture::new(
+                        t.width, t.height, gtk::gdk::MemoryFormat::B8g8r8x8, &bytes, t.stride);
+                    popover_image.set_paintable(Some(&texture));
+                }
+            }
+        });
+
+        if debug_hover {
+            seek_popover.connect_map(|_| println!("HOVER popover map"));
+            seek_popover.connect_unmap(|_| println!("HOVER popover unmap"));
+            seek_popover.connect_closed(|_| println!("HOVER popover closed"));
+        }
+
+        // Thumbnail request. While DRAGGING at most one per max(150ms, 2 × time the last thumbnail
+        // took): the video itself shows the frames, and the thumbnailer competes with the main
+        // seek for the GPU decoder (→ software decoding while dragging, thumbnailer.rs) and for
+        // disk/network (→ slow sources like a NAS automatically get fewer thumbnails).
+        // Measured, main seek frames/s while dragging without → with thumbnails: 1080p no effect,
+        // local 4K HEVC 18.4 → 16.7, 4K from NAS 8.0 → 5.8 (one thumbnail per step: 5.5).
+        // A deferred request makes sure the last position is shown.
+        const THUMB_DRAG_INTERVAL: std::time::Duration = std::time::Duration::from_millis(150);
+        let thumb_last_request = Rc::new(Cell::new(std::time::Instant::now() - THUMB_DRAG_INTERVAL));
+        let thumb_deferred = Rc::new(Cell::new(None::<f64>));
+        let request_thumb: Rc<dyn Fn(f64)> = Rc::new({
+            let thumbnailer = thumbnailer.clone();
+            let thumb_took = thumb_took.clone();
+            let thumb_requested = thumb_requested.clone();
+            let seek_dragging = seek_dragging.clone();
+            move |time: f64| {
+                let send = {
+                    let thumbnailer = thumbnailer.clone();
+                    let seek_dragging = seek_dragging.clone();
+                    let thumb_requested = thumb_requested.clone();
+                    let thumb_last_request = thumb_last_request.clone();
+                    move |time: f64| {
+                        thumb_last_request.set(std::time::Instant::now());
+                        // Software decoding while the main video is being dragged (see thumbnailer.rs)
+                        let hw = !seek_dragging.get();
+                        let id = thumbnailer.borrow_mut().request(time, THUMB_WIDTH, hw);
+                        if debug_hover {
+                            thumb_requested.borrow_mut().insert(id, std::time::Instant::now());
+                        }
+                    }
+                };
+                let since = thumb_last_request.get().elapsed();
+                let interval = THUMB_DRAG_INTERVAL.max(thumb_took.get() * 2);
+                if !seek_dragging.get() || since >= interval {
+                    thumb_deferred.set(None);
+                    send(time);
+                } else if thumb_deferred.replace(Some(time)).is_none() {
+                    // First deferred position in this interval: send the latest one when it ends
+                    let thumb_deferred = thumb_deferred.clone();
+                    glib::timeout_add_local_once(interval - since, move || {
+                        if let Some(t) = thumb_deferred.take() {
+                            send(t);
+                        }
+                    });
+                }
+            }
+        });
 
         // Motion controller on seekbar for hover preview
         let seek_motion = gtk::EventControllerMotion::new();
@@ -4762,7 +4924,8 @@ pub fn run() -> gtk::glib::ExitCode {
         seek_motion.connect_enter({
             let seek_popover = seek_popover.clone();
             let has_video = has_video.clone();
-            move |_, _, _| {
+            move |_, x, y| {
+                if debug_hover { println!("HOVER enter {:.0},{:.0}", x, y); }
                 if *has_video.borrow() {
                     seek_popover.popup();
                 }
@@ -4773,6 +4936,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let seek_popover = seek_popover.clone();
             let last_thumb_time = last_thumb_time.clone();
             move |_| {
+                if debug_hover { println!("HOVER leave"); }
                 seek_popover.popdown();
                 last_thumb_time.set(-1.0);
             }
@@ -4782,26 +4946,25 @@ pub fn run() -> gtk::glib::ExitCode {
             let seek_bar = seek_bar.clone();
             let seek_popover = seek_popover.clone();
             let popover_label = popover_label.clone();
-            let popover_image = popover_image.clone();
+            let popover_chapter = popover_chapter.clone();
             let has_video = has_video.clone();
-            let last_duration = Rc::new(Cell::new(0.0f64));
-            let player = player.clone();
             let chapter_list = chapter_list.clone();
-            let current_video_path = current_video_path.clone();
             let last_thumb_time = last_thumb_time.clone();
-            let thumb_pending = thumb_pending.clone();
-            move |_, x, _| {
+            let request_thumb = request_thumb.clone();
+            move |_, x, y| {
+                let _slow = SlowGuard::new("seek-hover-motion");
+                if debug_hover {
+                    let (mw, nw, _, _) = seek_popover.measure(gtk::Orientation::Horizontal, -1);
+                    let (mh, nh, _, _) = seek_popover.measure(gtk::Orientation::Vertical, -1);
+                    println!("HOVER motion {:.0},{:.0} visible={} size={}x{} min={}x{} nat={}x{} label={:?} chapter={:?}",
+                             x, y, seek_popover.is_visible(), seek_popover.width(), seek_popover.height(),
+                             mw, mh, nw, nh, popover_label.text(), popover_chapter.text());
+                }
                 if !*has_video.borrow() { return; }
 
-                // Get duration from player
-                let duration = if let Ok(p) = player.try_borrow() {
-                    let d = p.get_duration();
-                    last_duration.set(d);
-                    d
-                } else {
-                    last_duration.get()
-                };
-                if duration <= 0.0 { return; }
+                // Duration = seekbar range (no mpv call on the main/render thread)
+                let duration = seek_bar.adjustment().upper();
+                if duration <= 1.0 { return; }
 
                 // Calculate time from mouse X position on trough
                 let range_rect = gtk::prelude::RangeExt::range_rect(&seek_bar);
@@ -4819,84 +4982,150 @@ pub fn run() -> gtk::glib::ExitCode {
                 let rect = gtk::gdk::Rectangle::new(clamped_x as i32, range_rect.y() - 22, 1, 1);
                 seek_popover.set_pointing_to(Some(&rect));
 
-                // Format time label (with chapter title if applicable)
-                let show_hours = duration >= 3600.0;
-                let time_text = format_time(time, show_hours);
+                popover_label.set_text(&format_time(time, duration >= 3600.0));
 
+                // Chapter title: the last chapter starting at or before `time`. The chapter line
+                // is shown for every position of a file with titled chapters (" " before the
+                // first one) so the popover size never changes (see popover comment above).
+                // (visibility is set per file when the chapter list is read — 250ms UI timer)
                 let chapters = chapter_list.borrow();
-                let mut chapter_title: Option<&str> = None;
-                for i in 0..chapters.len() {
-                    let (ch_time, ref title) = chapters[i];
-                    if ch_time > time {
-                        if i > 0 {
-                            if let Some(ref t) = chapters[i - 1].1 {
-                                chapter_title = Some(t.as_str());
-                            }
-                        }
-                        break;
-                    } else if i == chapters.len() - 1 {
-                        if let Some(ref t) = title {
-                            chapter_title = Some(t.as_str());
-                        }
-                    }
+                if popover_chapter.is_visible() {
+                    let title = chapters.iter()
+                        .filter(|(t, _)| *t <= time)
+                        .last()
+                        .and_then(|(_, title)| title.as_deref());
+                    popover_chapter.set_text(title.unwrap_or(" "));
                 }
 
-                if let Some(title) = chapter_title {
-                    popover_label.set_markup(&format!(
-                        "<b>{}</b>\n<span>{}</span>",
-                        glib::markup_escape_text(title),
-                        time_text
-                    ));
-                } else {
-                    popover_label.set_text(&time_text);
-                }
-
-                // Generate thumbnail (throttled: only if time changed by >1s)
-                let time_int = time as i64;
-                let last_time_int = last_thumb_time.get() as i64;
-                if time_int != last_time_int && !thumb_pending.get() {
+                // Thumbnail: ask for every new position — the thumbnailer answers only the latest
+                // request, so the preview keeps up with the pointer (also while dragging)
+                if (time - last_thumb_time.get()).abs() >= 0.5 {
                     last_thumb_time.set(time);
-                    let video_path = current_video_path.borrow().clone();
-                    if let Some(path) = video_path {
-                        thumb_pending.set(true);
-                        let popover_image = popover_image.clone();
-                        let thumb_pending = thumb_pending.clone();
-                        let thumb_path = format!("/tmp/mpvg_thumb_{}.png", std::process::id());
-                        let time_secs = time as i32;
-                        glib::spawn_future_local(async move {
-                            let thumb_path_clone = thumb_path.clone();
-                            let result = gio::spawn_blocking(move || {
-                                // ffmpegthumbnailer -t accepts percentage (0-100) or absolute time with format HH:MM:SS
-                                let time_str = format!("{:02}:{:02}:{:02}", time_secs / 3600, (time_secs % 3600) / 60, time_secs % 60);
-                                let ok = std::process::Command::new("ffmpegthumbnailer")
-                                    .args(["-i", &path, "-o", &thumb_path_clone, "-t", &time_str, "-s", "256"])
-                                    .output()
-                                    .map(|o| o.status.success())
-                                    .unwrap_or(false);
-                                if ok {
-                                    std::fs::read(&thumb_path_clone).ok()
-                                } else {
-                                    None
-                                }
-                            }).await;
-                            // Only update image if we got a valid thumbnail
-                            // On failure, keep previous thumbnail visible
-                            if let Ok(Some(bytes)) = result {
-                                if !bytes.is_empty() {
-                                    let gbytes = glib::Bytes::from(&bytes);
-                                    if let Ok(texture) = gtk::gdk::Texture::from_bytes(&gbytes) {
-                                        popover_image.set_paintable(Some(&texture));
-                                    }
-                                }
-                            }
-                            thumb_pending.set(false);
-                        });
-                    }
+                    request_thumb(time);
                 }
             }
         });
 
+        // Safety net: if GTK closes the preview while the pointer is still on the seekbar
+        // (e.g. its content grew — see the popover size comment), open it again
+        seek_popover.connect_closed({
+            let seek_motion = seek_motion.clone();
+            let has_video = has_video.clone();
+            move |popover| {
+                let popover = popover.clone();
+                let seek_motion = seek_motion.clone();
+                let has_video = has_video.clone();
+                glib::idle_add_local_once(move || {
+                    if seek_motion.contains_pointer() && *has_video.borrow() && !popover.is_visible() {
+                        if debug_hover { println!("HOVER popover closed by GTK while hovering → reopen"); }
+                        popover.popup();
+                    }
+                });
+            }
+        });
+
         seek_bar.add_controller(seek_motion);
+
+        // Diagnostics: MPVG_DEBUG_SCRUB="from,to,secs,hz[,v][,t]" (fractions of duration; default
+        // "0.1,0.4,3,60") — simulates dragging the seekbar knob through the same code path
+        // (keyframe seek per step, exact seek at the end) 3s after the video starts, then reports
+        // how many frames mpv actually showed (PlaybackRestart) and how long the main loop stalled.
+        if let Ok(spec) = std::env::var("MPVG_DEBUG_SCRUB") {
+            let v: Vec<f64> = spec.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+            let (from, to, secs, hz) = (
+                *v.first().unwrap_or(&0.1), *v.get(1).unwrap_or(&0.4),
+                *v.get(2).unwrap_or(&3.0), *v.get(3).unwrap_or(&60.0),
+            );
+            let steps = (secs * hz).round().max(1.0) as u32;
+            let player = player.clone();
+            let has_video = has_video.clone();
+            let seek_bar = seek_bar.clone();
+            let seek_dragging = seek_dragging.clone();
+            let render_count = render_count.clone();
+            let restart_count = restart_count.clone();
+            let send_seek = send_seek.clone();
+            let ready_since: Cell<Option<std::time::Instant>> = Cell::new(None);
+            let step = Cell::new(0u32);
+            let base = Cell::new((0u64, 0u64));
+            let started = Cell::new(std::time::Instant::now());
+            let last_tick = Cell::new(std::time::Instant::now());
+            let max_gap = Cell::new(0.0f64);
+            let seek_ms = Cell::new((0.0f64, 0.0f64)); // total, max
+            let last_pos = Cell::new(-1.0f64);
+            let positions_shown = Cell::new(0u64);
+            let verbose = spec.contains('v');
+            // t = also request a hover thumbnail per step, through the same throttle as the UI
+            // h = hover only: thumbnail requests without seeking/dragging (preview smoothness)
+            let hover_only = spec.contains('h');
+            let with_thumbs = spec.contains('t') || hover_only;
+            let thumbs_received = thumbs_received.clone();
+            let thumbs_base = Cell::new(0u64);
+            let request_thumb = request_thumb.clone();
+            glib::timeout_add_local(std::time::Duration::from_secs_f64(1.0 / hz), move || {
+                let now = std::time::Instant::now();
+                if step.get() == 0 {
+                    let duration = seek_bar.adjustment().upper();
+                    if !*has_video.borrow() || duration <= 1.0 { return glib::ControlFlow::Continue; }
+                    let since = *ready_since.get().get_or_insert(now);
+                    ready_since.set(Some(since));
+                    if now.duration_since(since).as_secs_f64() < 3.0 { return glib::ControlFlow::Continue; }
+                    println!("SCRUB start: {:.0}s → {:.0}s in {}s, {} steps @ {}Hz (duration {:.0}s)",
+                             from * duration, to * duration, secs, steps, hz, duration);
+                    base.set((render_count.get(), restart_count.get()));
+                    thumbs_base.set(thumbs_received.get());
+                    started.set(now);
+                    last_tick.set(now);
+                    seek_dragging.set(!hover_only);
+                }
+                let gap = now.duration_since(last_tick.get()).as_secs_f64() * 1000.0;
+                last_tick.set(now);
+                if gap > max_gap.get() { max_gap.set(gap); }
+
+                let duration = seek_bar.adjustment().upper();
+                let i = step.get();
+                let t = (from + (to - from) * (i as f64 / steps as f64)) * duration;
+                let exact = i >= steps;
+                if exact { seek_dragging.set(false); }
+                let t0 = std::time::Instant::now();
+                if !hover_only {
+                    seek_bar.set_value(t);
+                    send_seek(t, exact);
+                }
+                if with_thumbs {
+                    request_thumb(t);
+                }
+                let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                let (tot, mx) = seek_ms.get();
+                seek_ms.set((tot + ms, mx.max(ms)));
+                // A new position after a seek = mpv displayed a frame from the new location
+                let pos = player.try_borrow().map(|p| p.observed().time_pos).unwrap_or(-1.0);
+                if (pos - last_pos.get()).abs() > 0.5 {
+                    last_pos.set(pos);
+                    positions_shown.set(positions_shown.get() + 1);
+                    if verbose {
+                        println!("SCRUB   +{:5.0}ms showing {:.2}s (knob {:.2}s)",
+                                 now.duration_since(started.get()).as_secs_f64() * 1000.0, pos, t);
+                    }
+                }
+                step.set(i + 1);
+                if exact {
+                    let elapsed = now.duration_since(started.get()).as_secs_f64();
+                    let (r0, s0) = base.get();
+                    let renders = render_count.get() - r0;
+                    let shown = restart_count.get() - s0;
+                    println!("SCRUB done in {:.2}s: {} seeks, {} new positions shown ({:.1}/s), {} PlaybackRestart, {} renders ({:.1}/s), main-loop max gap {:.0}ms, send_seek avg {:.2}ms max {:.2}ms",
+                             elapsed, steps + 1, positions_shown.get(), positions_shown.get() as f64 / elapsed,
+                             shown, renders, renders as f64 / elapsed,
+                             max_gap.get(), seek_ms.get().0 / (steps + 1) as f64, seek_ms.get().1);
+                    if with_thumbs {
+                        let n = thumbs_received.get() - thumbs_base.get();
+                        println!("SCRUB thumbnails: {} received ({:.1}/s)", n, n as f64 / elapsed);
+                    }
+                    return glib::ControlFlow::Break;
+                }
+                glib::ControlFlow::Continue
+            });
+        }
 
         seek_area.append(&current_time_label);
         seek_area.append(&seek_bar);
@@ -5424,7 +5653,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let controls_visible = controls_visible.clone();
             let last_mouse_activity = last_mouse_activity.clone();
             let video_widget = video_widget.clone();
-            let mouse_over_ui = mouse_over_ui.clone();
+            let window = window.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let recent_popover_ref = recent_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
@@ -5435,12 +5664,18 @@ pub fn run() -> gtk::glib::ExitCode {
             let config = config.clone();
 
             move || {
+                let _slow = SlowGuard::new("autohide-500ms");
                 if closing.get() { return glib::ControlFlow::Break; }
                 let now = std::time::Instant::now();
                 let last_activity = *last_mouse_activity.borrow();
                 let elapsed = now.duration_since(last_activity).as_secs_f64();
                 let is_visible = *controls_visible.borrow();
-                let mut is_over_ui = *mouse_over_ui.borrow();
+                // Real pointer position, not enter/leave flags: those got stuck when a widget
+                // disappeared under the pointer (Preferences from the hamburger popover → OSD never hid)
+                let mut is_over_ui = pointer_over_any(
+                    &window,
+                    &[header_bar.upcast_ref(), controls_toolbar.upcast_ref()],
+                );
                 let delay = config.borrow().ui_auto_hide_delay;
 
                 // Check if any popover is visible (header or toolbar)
@@ -5486,123 +5721,9 @@ pub fn run() -> gtk::glib::ExitCode {
             }
         });
 
-        // Add motion controllers to header_bar and controls_toolbar to track mouse over UI
-        let header_motion = gtk::EventControllerMotion::new();
-        header_motion.connect_enter({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_, _, _| {
-                *mouse_over_ui.borrow_mut() = true;
-            }
-        });
-        header_motion.connect_leave({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_| {
-                *mouse_over_ui.borrow_mut() = false;
-            }
-        });
-        header_bar.add_controller(header_motion);
-
         // Note: header_bar click handler removed - DLNA MenuButton has autohide behavior
 
-        let toolbar_motion = gtk::EventControllerMotion::new();
-        toolbar_motion.connect_enter({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_, _, _| {
-                *mouse_over_ui.borrow_mut() = true;
-            }
-        });
-        toolbar_motion.connect_leave({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_| {
-                *mouse_over_ui.borrow_mut() = false;
-            }
-        });
-        controls_toolbar.add_controller(toolbar_motion);
-
         // Note: controls_toolbar click handler removed - DLNA MenuButton has autohide behavior
-
-        // Add motion controllers to popover-s to prevent UI auto-hide when mouse is over them
-        if let Some(volume_pop) = volume_popover_ref.borrow().as_ref() {
-            let volume_popover_motion = gtk::EventControllerMotion::new();
-            volume_popover_motion.connect_enter({
-                let mouse_over_ui = mouse_over_ui.clone();
-                move |_, _, _| {
-                    *mouse_over_ui.borrow_mut() = true;
-                }
-            });
-            volume_popover_motion.connect_leave({
-                let mouse_over_ui = mouse_over_ui.clone();
-                move |_| {
-                    *mouse_over_ui.borrow_mut() = false;
-                }
-            });
-            volume_pop.add_controller(volume_popover_motion);
-        }
-        if let Some(audio_pop) = audio_popover_ref.borrow().as_ref() {
-            let audio_popover_motion = gtk::EventControllerMotion::new();
-            audio_popover_motion.connect_enter({
-                let mouse_over_ui = mouse_over_ui.clone();
-                move |_, _, _| {
-                    *mouse_over_ui.borrow_mut() = true;
-                }
-            });
-            audio_popover_motion.connect_leave({
-                let mouse_over_ui = mouse_over_ui.clone();
-                move |_| {
-                    *mouse_over_ui.borrow_mut() = false;
-                }
-            });
-            audio_pop.add_controller(audio_popover_motion);
-        }
-
-        if let Some(subtitle_pop) = subtitle_popover_ref.borrow().as_ref() {
-            let subtitle_popover_motion = gtk::EventControllerMotion::new();
-            subtitle_popover_motion.connect_enter({
-                let mouse_over_ui = mouse_over_ui.clone();
-                move |_, _, _| {
-                    *mouse_over_ui.borrow_mut() = true;
-                }
-            });
-            subtitle_popover_motion.connect_leave({
-                let mouse_over_ui = mouse_over_ui.clone();
-                move |_| {
-                    *mouse_over_ui.borrow_mut() = false;
-                }
-            });
-            subtitle_pop.add_controller(subtitle_popover_motion);
-        }
-
-        // Add motion controller to DLNA popover
-        let dlna_popover_motion = gtk::EventControllerMotion::new();
-        dlna_popover_motion.connect_enter({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_, _, _| {
-                *mouse_over_ui.borrow_mut() = true;
-            }
-        });
-        dlna_popover_motion.connect_leave({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_| {
-                *mouse_over_ui.borrow_mut() = false;
-            }
-        });
-        dlna_popover.add_controller(dlna_popover_motion);
-
-        // Add motion controller to Open popover
-        let open_popover_motion = gtk::EventControllerMotion::new();
-        open_popover_motion.connect_enter({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_, _, _| {
-                *mouse_over_ui.borrow_mut() = true;
-            }
-        });
-        open_popover_motion.connect_leave({
-            let mouse_over_ui = mouse_over_ui.clone();
-            move |_| {
-                *mouse_over_ui.borrow_mut() = false;
-            }
-        });
-        open_popover.add_controller(open_popover_motion);
 
         let motion_controller = gtk::EventControllerMotion::new();
 
@@ -5820,7 +5941,7 @@ pub fn run() -> gtk::glib::ExitCode {
                 // Space for play/pause (only if video is loaded)
                 if !handled && *has_video.borrow() && keyval == gtk::gdk::Key::space {
                     if let Ok(mut p) = player.try_borrow_mut() {
-                        if p.is_paused() {
+                        if p.observed().paused {
                             let _ = p.play();
                         } else {
                             let _ = p.pause();
@@ -5857,7 +5978,7 @@ pub fn run() -> gtk::glib::ExitCode {
                             }
                             gtk::gdk::Key::Up => {
                                 // Up: jump to next chapter
-                                let current_time = p.get_time_pos();
+                                let current_time = p.observed().time_pos;
                                 let chapters = chapter_times.borrow();
 
                                 if let Some(&next_chapter) = chapters.iter().find(|&&t| t > current_time + 0.5) {
@@ -5868,7 +5989,7 @@ pub fn run() -> gtk::glib::ExitCode {
                             }
                             gtk::gdk::Key::Down => {
                                 // Down: jump to previous chapter
-                                let current_time = p.get_time_pos();
+                                let current_time = p.observed().time_pos;
                                 let chapters = chapter_times.borrow();
 
                                 if let Some(&prev_chapter) = chapters.iter().rev().find(|&&t| t < current_time - 0.5) {
@@ -5958,6 +6079,7 @@ pub fn run() -> gtk::glib::ExitCode {
             let current_source = current_source.clone();
             let error_toast = error_toast.clone();
             let render_count = render_count.clone();
+            let restart_count = restart_count.clone();
             let debug_frame_request = debug_frame_request.clone();
             let video_widget = video_widget.clone();
             let update_display_fps = update_display_fps.clone();
@@ -5968,10 +6090,11 @@ pub fn run() -> gtk::glib::ExitCode {
             let recent_popover_ref = recent_popover_ref.clone();
             let dlna_popover_ref = dlna_popover_ref.clone();
             let menu_popover_ref = menu_popover_ref.clone();
-            let current_video_path = current_video_path.clone();
+            let thumbnailer = thumbnailer.clone();
             let reset_ui_to_idle = reset_ui_to_idle.clone();
             let toast_overlay = toast_overlay.clone();
             move || {
+                let _slow = SlowGuard::new("event-timer-16ms");
                 if closing.get() { return glib::ControlFlow::Break; }
                 let events = match player.try_borrow_mut() {
                     Ok(mut p) => {
@@ -6003,8 +6126,8 @@ pub fn run() -> gtk::glib::ExitCode {
                             update_display_fps();
                             update_title();
                             if let Ok(p) = player.try_borrow() {
-                                // Path for seekbar thumbnails (set per file, not per duration change)
-                                *current_video_path.borrow_mut() = p.get_path();
+                                // File for seekbar thumbnails (set per file, not per duration change)
+                                thumbnailer.borrow().set_file(p.get_path());
                                 let monitor_hz = window.surface().and_then(|surface| {
                                     use gtk::prelude::RootExt;
                                     RootExt::display(&window).monitor_at_surface(&surface)
@@ -6094,6 +6217,7 @@ pub fn run() -> gtk::glib::ExitCode {
                             schedule_subtitle_populate(30);
                         }
                         MpvEvent::PlaybackRestart => {
+                            restart_count.set(restart_count.get() + 1);
                             // First playback start of this file: dwidth/dheight are now guaranteed to
                             // be the new file's. Resize if the container had no size, or correct it if
                             // the decoder disagrees with the container (aspect differs > 1%).
@@ -6156,8 +6280,12 @@ pub fn run() -> gtk::glib::ExitCode {
             let current_time_label = current_time_label.clone();
             let total_time_label = total_time_label.clone();
             let seek_bar = seek_bar.clone();
+            let seek_dragging = seek_dragging.clone();
+            let seek_hold_until = seek_hold_until.clone();
             let play_pause_btn = play_pause_btn.clone();
             let has_video = has_video.clone();
+            let thumbnailer = thumbnailer.clone();
+            let popover_chapter = popover_chapter.clone();
             let last_duration = Rc::new(Cell::new(0.0f64));
             let chapter_times = chapter_times.clone();
             let chapter_list = chapter_list.clone();
@@ -6168,10 +6296,13 @@ pub fn run() -> gtk::glib::ExitCode {
             let config = config.clone();
             let eof_handled = Rc::new(Cell::new(false));
             move || {
+                let _slow = SlowGuard::new("ui-timer-250ms");
                 if closing.get() { return glib::ControlFlow::Break; }
                 // When no video loaded, reset state and uninhibit screen saver
                 if !*has_video.borrow() {
                     last_duration.set(0.0);
+                    // Stopped / error: close the file in the thumbnail mpv (cheap no-op if already)
+                    thumbnailer.borrow().set_file(None);
                     play_pause_btn.set_icon_name("mpvg-play-symbolic");
                     seek_bar.set_sensitive(false); // Disable seekbar when no video
                     if inhibit_cookie.get() != 0 {
@@ -6188,8 +6319,8 @@ pub fn run() -> gtk::glib::ExitCode {
 
                 if let Ok(p) = player.try_borrow() {
                     // Update play/pause button icon and screen saver inhibit
-                    let video_playing = !p.is_paused();
-                    if p.is_paused() {
+                    let video_playing = !p.observed().paused;
+                    if p.observed().paused {
                         play_pause_btn.set_icon_name("mpvg-play-symbolic");
                     } else {
                         play_pause_btn.set_icon_name("mpvg-pause-symbolic");
@@ -6209,8 +6340,12 @@ pub fn run() -> gtk::glib::ExitCode {
                     }
 
                     // Update UI
-                    let current_time = p.get_time_pos();
-                    let duration = p.get_duration();
+                    // While the user drags the knob (and briefly after a seek, until mpv's time-pos
+                    // catches up) the knob position is authoritative: show it, don't move the knob
+                    let knob_owned = seek_dragging.get()
+                        || seek_hold_until.get().map_or(false, |t| std::time::Instant::now() < t);
+                    let current_time = if knob_owned { seek_bar.value() } else { p.observed().time_pos };
+                    let duration = p.observed().duration;
 
                     if duration > 0.0 {
                         let show_hours = duration >= 3600.0;
@@ -6250,10 +6385,17 @@ pub fn run() -> gtk::glib::ExitCode {
                             *chapter_times.borrow_mut() = times;
 
                             // Store chapter info with titles for hover popover
+                            // mpv reports chapter times relative to the file start: the first chapter
+                            // can be slightly negative (e.g. -0.083s for an MKV starting at 0.083s) —
+                            // dropping it lost "Chapter 01" before the first mark. Clamp instead.
                             *chapter_list.borrow_mut() = chapters.iter()
-                                .filter(|ch| ch.time >= 0.0)
-                                .map(|ch| (ch.time, ch.title.clone()))
+                                .filter(|ch| ch.time > -1.0)
+                                .map(|ch| (ch.time.max(0.0), ch.title.clone()))
                                 .collect();
+                            // Hover preview: chapter line for the whole file or not at all (a line
+                            // appearing while the preview is open would make GTK close it)
+                            popover_chapter.set_visible(chapter_list.borrow().iter().any(|(_, t)| t.is_some()));
+                            popover_chapter.set_text(" ");
 
                             for chapter in chapters {
                                 // Skip negative/zero chapters
@@ -6267,12 +6409,14 @@ pub fn run() -> gtk::glib::ExitCode {
                             }
                         }
 
-                        // set_value does NOT trigger change-value, safe to call always
-                        seek_bar.set_value(current_time);
+                        // set_value does NOT trigger change-value
+                        if !knob_owned {
+                            seek_bar.set_value(current_time);
+                        }
                     }
 
                     // Handle EOF: reset finished video and optionally load next
-                    if p.is_eof_reached() {
+                    if p.observed().eof_reached {
                         if !eof_handled.get() {
                             eof_handled.set(true);
                             let mode = config.borrow().repeat_mode.clone();

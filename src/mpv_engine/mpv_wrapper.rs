@@ -37,12 +37,30 @@ pub enum EndFileReason {
 
 // Reply IDs for mpv_observe_property
 const OBSERVE_TRACK_LIST: u64 = 1;
+const OBSERVE_TIME_POS: u64 = 2;
+const OBSERVE_DURATION: u64 = 3;
+const OBSERVE_PAUSE: u64 = 4;
+const OBSERVE_EOF_REACHED: u64 = 5;
+
+/// Property values mpv pushes to us (MPV_EVENT_PROPERTY_CHANGE), updated in drain_events().
+/// The UI reads these instead of calling mpv_get_property on the GTK main thread:
+/// the main thread is also the render thread, and a synchronous get_property while mpv is
+/// seeking deadlocks until vo_libmpv's 200ms "render not called" timeout — each call cost
+/// 200ms during seekbar scrubbing (measured: UI timer blocked 400–800ms, 0.3 frames/s).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ObservedState {
+    pub time_pos: f64,
+    pub duration: f64,
+    pub paused: bool,
+    pub eof_reached: bool,
+}
 
 pub struct MpvWrapper {
     mpv_ctx: *mut mpv_handle,
     render_ctx: *mut mpv_render_context,
     update_callback: Option<Box<dyn Fn()>>,
     save_position_on_quit: bool,
+    observed: std::cell::Cell<ObservedState>,
 }
 
 impl MpvWrapper {
@@ -52,6 +70,7 @@ impl MpvWrapper {
             render_ctx: ptr::null_mut(),
             update_callback: None,
             save_position_on_quit: true,
+            observed: std::cell::Cell::new(ObservedState { paused: true, ..Default::default() }),
         })
     }
 
@@ -248,12 +267,17 @@ impl MpvWrapper {
             }
 
             // Observe properties the UI depends on. MPV_FORMAT_NONE = change notification only,
-            // the UI reads the current value when it handles the event.
-            for (id, name) in [
-                (OBSERVE_TRACK_LIST, "track-list"),
+            // the UI reads the current value when it handles the event. Values with a format are
+            // delivered with the event and cached (see ObservedState).
+            for (id, name, format) in [
+                (OBSERVE_TRACK_LIST, "track-list", mpv_format_MPV_FORMAT_NONE),
+                (OBSERVE_TIME_POS, "time-pos", mpv_format_MPV_FORMAT_DOUBLE),
+                (OBSERVE_DURATION, "duration", mpv_format_MPV_FORMAT_DOUBLE),
+                (OBSERVE_PAUSE, "pause", mpv_format_MPV_FORMAT_FLAG),
+                (OBSERVE_EOF_REACHED, "eof-reached", mpv_format_MPV_FORMAT_FLAG),
             ] {
                 let n = CString::new(name).unwrap();
-                mpv_observe_property(self.mpv_ctx, id, n.as_ptr(), mpv_format_MPV_FORMAT_NONE);
+                mpv_observe_property(self.mpv_ctx, id, n.as_ptr(), format);
             }
 
             println!("MPV initialized successfully");
@@ -560,6 +584,18 @@ impl MpvWrapper {
         }
     }
 
+    /// Last values mpv reported for the observed properties (no call into mpv).
+    pub fn observed(&self) -> ObservedState {
+        self.observed.get()
+    }
+
+    /// Our own pause/play request: reflect it immediately (mpv's notification follows).
+    pub fn set_observed_paused(&self, paused: bool) {
+        let mut st = self.observed.get();
+        st.paused = paused;
+        self.observed.set(st);
+    }
+
     /// Drain all pending MPV events from the queue.
     /// Port of Ecotube's process_mpv_events() — called via wakeup or timer.
     /// Without this, MPV event queue fills up and MPV stops responding properly.
@@ -586,8 +622,33 @@ impl MpvWrapper {
                 } else if id == mpv_event_id_MPV_EVENT_PLAYBACK_RESTART {
                     events.push(MpvEvent::PlaybackRestart);
                 } else if id == mpv_event_id_MPV_EVENT_PROPERTY_CHANGE {
-                    if (*event).reply_userdata == OBSERVE_TRACK_LIST {
+                    let reply = (*event).reply_userdata;
+                    if reply == OBSERVE_TRACK_LIST {
                         events.push(MpvEvent::TracksChanged);
+                    } else {
+                        // Unavailable property (no file loaded) → format NONE, data null
+                        let prop = (*event).data as *const mpv_event_property;
+                        let double = || -> Option<f64> {
+                            if prop.is_null() || (*prop).format != mpv_format_MPV_FORMAT_DOUBLE || (*prop).data.is_null() {
+                                return None;
+                            }
+                            Some(*((*prop).data as *const f64))
+                        };
+                        let flag = || -> Option<bool> {
+                            if prop.is_null() || (*prop).format != mpv_format_MPV_FORMAT_FLAG || (*prop).data.is_null() {
+                                return None;
+                            }
+                            Some(*((*prop).data as *const i32) != 0)
+                        };
+                        let mut st = self.observed.get();
+                        match reply {
+                            OBSERVE_TIME_POS => st.time_pos = double().unwrap_or(0.0),
+                            OBSERVE_DURATION => st.duration = double().unwrap_or(0.0),
+                            OBSERVE_PAUSE => st.paused = flag().unwrap_or(true),
+                            OBSERVE_EOF_REACHED => st.eof_reached = flag().unwrap_or(false),
+                            _ => {}
+                        }
+                        self.observed.set(st);
                     }
                 } else if id == mpv_event_id_MPV_EVENT_END_FILE {
                     let data = (*event).data as *const mpv_event_end_file;

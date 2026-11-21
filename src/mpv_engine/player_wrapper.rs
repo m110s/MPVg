@@ -1,5 +1,5 @@
 // PlayerWrapper - Adapter that wraps MpvWrapper to provide the same API as Player
-use super::mpv_wrapper::{MpvEvent, MpvWrapper};
+use super::mpv_wrapper::{MpvEvent, MpvWrapper, ObservedState};
 use libmpv_sys::*;
 use std::collections::VecDeque;
 use std::ffi::{CString, CStr, c_void};
@@ -146,6 +146,7 @@ impl PlayerWrapper {
             }
 
             self.paused = false;
+            self.mpv_wrapper.set_observed_paused(false);
             Ok(())
         }
     }
@@ -170,6 +171,7 @@ impl PlayerWrapper {
             }
 
             self.paused = true;
+            self.mpv_wrapper.set_observed_paused(true);
             Ok(())
         }
     }
@@ -261,6 +263,10 @@ impl PlayerWrapper {
         }
     }
 
+    /// Synchronous read — blocks up to 200ms while mpv is seeking when called on the render
+    /// (GTK main) thread. UI code uses observed().time_pos; this is for tests (exact value
+    /// right after PlaybackRestart).
+    #[allow(dead_code)]
     pub fn get_time_pos(&self) -> f64 {
         unsafe {
             let handle = self.mpv_wrapper.get_mpv_handle();
@@ -285,6 +291,12 @@ impl PlayerWrapper {
     }
 
     pub fn set_time_pos(&mut self, time: f64) -> Result<(), MpvEngineError> {
+        self.seek_to(time, true)
+    }
+
+    /// Async absolute seek. `exact = false` → keyframe seek (fast, used while dragging the
+    /// seekbar, like mpv's OSC); `exact = true` → precise seek (hr-seek) to the exact frame.
+    pub fn seek_to(&mut self, time: f64, exact: bool) -> Result<(), MpvEngineError> {
         unsafe {
             let handle = self.mpv_wrapper.get_mpv_handle();
             if handle.is_null() {
@@ -296,79 +308,23 @@ impl PlayerWrapper {
             // mpv_command_async returns immediately, MPV seeks in background
             let cmd = CString::new("seek").unwrap();
             let time_str = CString::new(format!("{}", time)).unwrap();
-            let absolute = CString::new("absolute").unwrap();
-            let args = [cmd.as_ptr(), time_str.as_ptr(), absolute.as_ptr(), ptr::null()];
+            let flags = CString::new(if exact { "absolute+exact" } else { "absolute+keyframes" }).unwrap();
+            let args = [cmd.as_ptr(), time_str.as_ptr(), flags.as_ptr(), ptr::null()];
 
             let rc = libmpv_sys::mpv_command_async(handle, 0, args.as_ptr() as *mut _);
             if rc < 0 {
-                return Err(MpvEngineError(format!("set_time_pos failed: {}", rc)));
+                return Err(MpvEngineError(format!("seek_to failed: {}", rc)));
             }
 
             Ok(())
         }
     }
 
-    pub fn get_duration(&self) -> f64 {
-        unsafe {
-            let handle = self.mpv_wrapper.get_mpv_handle();
-            if handle.is_null() {
-                return 0.0;
-            }
-
-            let mut duration: f64 = 0.0;
-            let rc = mpv_get_property(
-                handle,
-                CString::new("duration").unwrap().as_ptr(),
-                mpv_format_MPV_FORMAT_DOUBLE,
-                &mut duration as *mut _ as *mut c_void,
-            );
-
-            if rc == 0 {
-                duration
-            } else {
-                0.0
-            }
-        }
-    }
-
-    pub fn is_paused(&self) -> bool {
-        unsafe {
-            let handle = self.mpv_wrapper.get_mpv_handle();
-            if handle.is_null() {
-                return true;
-            }
-
-            let mut paused: i32 = 1;
-            let rc = mpv_get_property(
-                handle,
-                CString::new("pause").unwrap().as_ptr(),
-                mpv_format_MPV_FORMAT_FLAG,
-                &mut paused as *mut _ as *mut c_void,
-            );
-
-            if rc == 0 {
-                paused != 0
-            } else {
-                true
-            }
-        }
-    }
-
-    pub fn is_eof_reached(&self) -> bool {
-        unsafe {
-            let handle = self.mpv_wrapper.get_mpv_handle();
-            if handle.is_null() {
-                return false;
-            }
-            let mut eof: i32 = 0;
-            let rc = mpv_get_property(
-                handle,
-                CString::new("eof-reached").unwrap().as_ptr(),
-                mpv_format_MPV_FORMAT_FLAG,
-                &mut eof as *mut _ as *mut c_void,
-            );
-            rc == 0 && eof != 0
-        }
+    /// time-pos / duration / pause / eof-reached as last reported by mpv (updated by
+    /// process_events). The UI must use these on the GTK main thread (= render thread):
+    /// synchronous mpv_get_property blocks up to 200ms while mpv is seeking.
+    pub fn observed(&self) -> ObservedState {
+        self.mpv_wrapper.observed()
     }
 
     /// Drain mpv's event queue into the internal buffer (safe to call from anywhere).
@@ -991,7 +947,11 @@ mod tests {
                     "-c:a", "aac", "-shortest", "plain720.mp4"])
             && ff(&["-display_rotation", "90", "-i", "plain720.mp4", "-c", "copy", "rotated.mp4"])
             && ff(&["-f", "lavfi", "-i", "testsrc=size=1920x804:rate=24:duration=4",
-                    "-c:v", "libx264", "-preset", "ultrafast", "scope.mkv"]);
+                    "-c:v", "libx264", "-preset", "ultrafast", "scope.mkv"])
+            // Fixed GOP: keyframes exactly every 2s (0, 2, 4, 6) — for keyframe vs exact seeks
+            && ff(&["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=8",
+                    "-c:v", "libx264", "-preset", "ultrafast",
+                    "-x264-params", "keyint=50:min-keyint=50:scenecut=0", "gop2s.mkv"]);
         if !ok {
             eprintln!("ffmpeg not available - skipping engine tests");
             return None;
@@ -1064,6 +1024,51 @@ mod tests {
         match ev.iter().rposition(|e| *e == MpvEvent::StartFile) {
             Some(i) => &ev[i..],
             None => &[],
+        }
+    }
+
+    /// Seekbar drag uses keyframe seeks (fast, like mpv's OSC), release uses an exact seek.
+    #[test]
+    fn engine_keyframe_and_exact_seeks() {
+        let Some(dir) = media_dir() else { return };
+        let mut p = new_player();
+        load_and_wait(&mut p, &dir.join("gop2s.mkv"), None);
+        p.pause().unwrap();
+
+        let seek_and_wait = |p: &mut PlayerWrapper, t: f64, exact: bool| -> f64 {
+            let _ = p.take_events();
+            p.seek_to(t, exact).expect("seek_to");
+            let ev = pump_until(p, 5000, |ev| ev.contains(&MpvEvent::PlaybackRestart));
+            assert!(ev.contains(&MpvEvent::PlaybackRestart), "no PlaybackRestart after seek to {} (exact={})", t, exact);
+            p.get_time_pos()
+        };
+
+        // Keyframe seek lands on a keyframe (multiple of 2s), not on the requested 3.0
+        let kf = seek_and_wait(&mut p, 3.0, false);
+        let off = (kf / 2.0 - (kf / 2.0).round()).abs() * 2.0;
+        assert!(off < 0.05, "keyframe seek to 3.0 landed at {} — not a keyframe", kf);
+        assert!((kf - 3.0).abs() > 0.5, "keyframe seek to 3.0 landed at {} — looks exact", kf);
+
+        // Exact seek lands on the requested frame
+        let ex = seek_and_wait(&mut p, 5.0, true);
+        assert!((ex - 5.0).abs() < 0.05, "exact seek to 5.0 landed at {}", ex);
+
+        // The UI reads observed values (pushed by mpv as property-change events, no blocking call)
+        let start = Instant::now();
+        while !p_obs_ok(&p) && start.elapsed() < Duration::from_secs(2) {
+            p.process_events();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let o = p.observed();
+        assert!((o.duration - 8.0).abs() < 0.2, "observed duration {}", o.duration);
+        assert!((o.time_pos - 5.0).abs() < 0.05, "observed time-pos {}", o.time_pos);
+        assert!(o.paused, "observed pause");
+        assert!(!o.eof_reached, "observed eof-reached");
+        p.shutdown();
+
+        fn p_obs_ok(p: &PlayerWrapper) -> bool {
+            let o = p.observed();
+            (o.time_pos - 5.0).abs() < 0.05 && o.duration > 0.0
         }
     }
 
