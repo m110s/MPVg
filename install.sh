@@ -224,6 +224,19 @@ done
 cleanup_legacy
 refresh_all
 
+# Default-app entries that point to an older app ID move to the current one
+# (otherwise links and files keep opening a .desktop file that no longer exists).
+if [[ ${#OLD_IDS[@]} -gt 0 ]]; then
+    if [[ $EUID -eq 0 ]]; then MIMEAPPS="$REAL_HOME/.config/mimeapps.list"
+    else MIMEAPPS="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"; fi
+    for id in "${OLD_IDS[@]}"; do
+        if [[ -f "$MIMEAPPS" ]] && grep -qF "$id.desktop" "$MIMEAPPS"; then
+            as_user sed -i "s/\(^\|[=;]\)${id//./\\.}\.desktop/\1$APP_ID.desktop/g" "$MIMEAPPS"
+            echo "Default-app entries moved from $id to $APP_ID."
+        fi
+    done
+fi
+
 # Default app only for MIME types that have no default yet (never overrides a choice).
 if [[ ${#DEFAULT_FOR[@]} -gt 0 ]] && command -v xdg-mime >/dev/null; then
     set_count=0
