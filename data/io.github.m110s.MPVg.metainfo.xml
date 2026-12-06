@@ -26,7 +26,24 @@
     </ul>
   </description>
 
-  <!-- SCREENSHOTS -->
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/m110s/MPVg/master/data/screenshots/main.png</image>
+      <caption>A film with subtitles and the floating controls</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/MPVg/master/data/screenshots/main-edge.png</image>
+      <caption>Edge-to-edge controls</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/MPVg/master/data/screenshots/tracks.png</image>
+      <caption>Subtitle track menu</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/MPVg/master/data/screenshots/preferences.png</image>
+      <caption>Preferences: subtitle style</caption>
+    </screenshot>
+  </screenshots>
 
   <launchable type="desktop-id">io.github.m110s.MPVg.desktop</launchable>
 

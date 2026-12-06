@@ -10,7 +10,18 @@ MPVg plays videos with mpv and keeps the interface out of the way: the controls 
 video and hide while you watch. Files open from the file manager, from bookmarked folders, from the
 recent list or from a DLNA media server on your network.
 
-<!-- SCREENSHOTS -->
+![MPVg playing a film with subtitles, the floating controls shown](data/screenshots/main.png)
+
+<table>
+  <tr>
+    <td width="50%"><img src="data/screenshots/main-edge.png" alt="Edge-to-edge bars"><br><sub><b>Edge-to-edge bars</b> — the other style for the controls, with a soft gradient.</sub></td>
+    <td width="50%"><img src="data/screenshots/tracks.png" alt="Subtitle menu"><br><sub><b>Subtitle menu</b> — tracks from the file, external files, and <i>Load</i>.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — subtitle font, size and scale, encoding and style.</sub></td>
+    <td width="50%"></td>
+  </tr>
+</table>
 
 ## Features
 
@@ -91,7 +102,10 @@ MPVg builds on the code, ideas and design of other GTK video players:
 
 All three are licensed under the GPL 3.0.
 
-<!-- SCREENSHOT CREDITS -->
+## Credits
+
+The video in the screenshots is *Tears of Steel* (© Blender Foundation — mango.blender.org, CC BY 3.0),
+with its official English subtitles.
 
 ## License
 
