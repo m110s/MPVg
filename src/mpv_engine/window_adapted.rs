@@ -3730,6 +3730,29 @@ pub fn run() -> gtk::glib::ExitCode {
                 });
                 font_group.add(&font_size_row);
 
+                // Sub Scale (SpinRow, percent) — multiplies Font Size for SRT and also
+                // scales ASS/SSA dialogue (sub-font-size doesn't affect ASS styles)
+                let sub_scale_adj = gtk::Adjustment::new(
+                    config.borrow().sub_scale as f64, 50.0, 200.0, 5.0, 10.0, 0.0
+                );
+                let sub_scale_row = adw::SpinRow::new(Some(&sub_scale_adj), 5.0, 0);
+                sub_scale_row.set_title("Scale (%)");
+                sub_scale_row.set_subtitle("sub-scale — also ASS/SSA subtitles");
+                sub_scale_row.set_tooltip_text(Some("Subtitle scale factor (sub-scale), 100% = original size.\nPlain text (SRT): multiplies Font Size.\nASS/SSA: scales dialogue (Font Size has no effect there);\nsigns/typesetting are left unchanged.\nDefault: 100%. Range: 50-200%."));
+                sub_scale_row.connect_value_notify({
+                    let config = config.clone();
+                    let player = player.clone();
+                    move |row| {
+                        let val = row.value().round() as i32;
+                        config.borrow_mut().sub_scale = val;
+                        let _ = config.borrow().save();
+                        if let Ok(p) = player.try_borrow() {
+                            p.set_property_string("sub-scale", &format!("{:.2}", val as f64 / 100.0));
+                        }
+                    }
+                });
+                font_group.add(&sub_scale_row);
+
                 // Style group
                 let style_group = adw::PreferencesGroup::new();
                 style_group.set_title("Style");

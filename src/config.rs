@@ -75,6 +75,10 @@ pub struct Config {
     pub sub_font: String,
     #[serde(default = "default_sub_font_size")]
     pub sub_font_size: i32,
+    /// mpv `sub-scale` in percent (100 = 1.0). Multiplies sub-font-size for text subs and
+    /// also scales ASS/SSA dialogue (sub-ass-override=scale, mpv default), unlike sub-font-size
+    #[serde(default = "default_sub_scale")]
+    pub sub_scale: i32,
     #[serde(default = "default_sub_border_size")]
     pub sub_border_size: f64,
     #[serde(default = "default_sub_shadow_offset")]
@@ -128,6 +132,7 @@ fn default_hwdec() -> String { "vaapi".into() }
 fn default_video_sync() -> String { "display-resample".into() }
 fn default_sub_font() -> String { "Roboto".into() }
 fn default_sub_font_size() -> i32 { 44 }
+fn default_sub_scale() -> i32 { 100 }
 fn default_sub_border_size() -> f64 { 3.0 }
 fn default_sub_shadow_offset() -> f64 { 0.5 }
 fn default_sub_margin_y() -> i32 { 7 }
@@ -153,6 +158,7 @@ impl Default for Config {
             scale: default_scale(),
             sub_font: default_sub_font(),
             sub_font_size: default_sub_font_size(),
+            sub_scale: default_sub_scale(),
             sub_border_size: default_sub_border_size(),
             sub_shadow_offset: default_sub_shadow_offset(),
             sub_margin_y: default_sub_margin_y(),

@@ -224,6 +224,7 @@ impl MpvWrapper {
 
             // Subtitle settings (from config)
             set_opt("sub-font-size", &config.sub_font_size.to_string());
+            set_opt("sub-scale", &format!("{:.2}", config.sub_scale as f64 / 100.0));
             set_opt("sub-font", &config.sub_font);
             set_opt("sub-shadow-offset", &config.sub_shadow_offset.to_string());
             set_opt("sub-border-size", &config.sub_border_size.to_string());
