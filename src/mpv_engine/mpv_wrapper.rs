@@ -1,4 +1,9 @@
-// Direct port of celluloid-mpv.c rendering functions
+// mpv integration: libmpv render API (OpenGL), options, file loading, events.
+//
+// The render context setup, frame rendering and file loading are a port of Celluloid's
+// celluloid-mpv.c / celluloid-model.c (https://github.com/celluloid-player/celluloid,
+// GPL-3.0-or-later, © the Celluloid developers). drain_events() follows EcoTubeHQ Player's
+// process_mpv_events() (https://github.com/ecotubehq/player, GPL-3.0).
 use libmpv_sys::*;
 use std::ptr;
 use std::ffi::{CString, c_void, c_char};

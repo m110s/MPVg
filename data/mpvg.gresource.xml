@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
-  <gresource prefix="/com/github/mpvg/icons">
+  <gresource prefix="/io/github/m110s/MPVg/icons">
+    <file preprocess="xml-stripblanks" alias="scalable/apps/io.github.m110s.MPVg.svg">icons/scalable/apps/io.github.m110s.MPVg.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-audio-symbolic.svg">icons/scalable/actions/mpvg-audio-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-subtitles-symbolic.svg">icons/scalable/actions/mpvg-subtitles-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/actions/mpvg-stats-symbolic.svg">icons/scalable/actions/mpvg-stats-symbolic.svg</file>

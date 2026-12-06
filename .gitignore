@@ -1,5 +1,17 @@
 /target
+# Flatpak build (local)
+/flatpak/builddir
+/flatpak/repo
+/flatpak/.flatpak-builder
+/flatpak/build.log
+/flatpak/cargo-sources.json.tmp
+*.flatpak
+# old Flatpak build output in the repo root
 /builddir
 /repo
-/mpvg.flatpak
 /.flatpak-builder
+
+# local notes and tools (not published)
+/CLAUDE.md
+/HANDOFF.md
+/.claude

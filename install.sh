@@ -21,14 +21,14 @@ cd "$(dirname "$SELF")"
 # ── Project ─────────────────────────────────────────────────────────────────
 
 NAME="MPVg"
-APP_ID="rs.mpvg.MPVg"
+APP_ID="io.github.m110s.MPVg"
 BIN="mpvg"                                          # target/release/$BIN
-DESKTOP="data/rs.mpvg.MPVg.desktop"
-ICON="icons/mpvg.svg"
-METAINFO=""                                         # "" when there is none
+DESKTOP="data/io.github.m110s.MPVg.desktop"
+ICON="data/icons/scalable/apps/io.github.m110s.MPVg.svg"
+METAINFO="data/io.github.m110s.MPVg.metainfo.xml"  # "" when there is none
 EXTRA_ICONS=()     # "source|path under icons/hicolor" — icons loaded from the theme at runtime
-OLD_IDS=()         # earlier app IDs whose installed files are removed
-REQUIRES=(ffmpeg ffprobe)                           # runtime tools (warning only)
+OLD_IDS=(rs.mpvg.MPVg)  # earlier app IDs whose installed files are removed
+REQUIRES=(ffprobe)                                  # runtime tools (warning only)
 # MIME types where the app becomes default only if none is set
 DEFAULT_FOR=(video/mp4 video/x-matroska video/webm video/x-msvideo video/quicktime video/x-ms-wmv
              video/ogg video/mpeg video/mp2t video/x-m4v video/x-flv video/3gpp video/3gpp2)

@@ -24,17 +24,7 @@ fn main() -> gtk::glib::ExitCode {
 
     silence_gtk_frame_timing_warnings();
 
-    // Use adapted window - original UI with MpvWrapper engine
     mpv_engine::window_adapted::run()
-
-    // Simple full window (for testing)
-    // mpv_engine::full_window::run()
-
-    // Minimal test (for debugging)
-    // mpv_engine::minimal_window::run()
-
-    // Original window with old engine (deprecated)
-    // window::run()
 }
 
 /// GTK 4.23/4.24 bug: its new frame-timing bookkeeping warns when popovers/menus are shown

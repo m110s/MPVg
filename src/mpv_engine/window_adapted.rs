@@ -15,7 +15,7 @@ use super::player_wrapper::PlayerWrapper as Player;
 use super::mpv_wrapper::{EndFileReason, MpvEvent};
 use super::thumbnailer::{Thumb, Thumbnailer};
 
-const APP_ID: &str = "rs.mpvg.MPVg";
+const APP_ID: &str = "io.github.m110s.MPVg";
 
 fn format_time(seconds: f64, show_hours: bool) -> String {
     let total_secs = seconds as i32;
@@ -4423,13 +4423,23 @@ pub fn run() -> gtk::glib::ExitCode {
                 // Create about dialog
                 let about = adw::AboutDialog::new();
                 about.set_application_name("MPVg");
-                about.set_application_icon("rs.mpvg.MPVg");
-                about.set_version("0.1.0");
-                about.set_developer_name("MPVg Team");
-                about.set_comments("Modern video player built with Rust + GTK4 + libmpv");
-                about.set_website("https://github.com/yourusername/mpvg");
-                about.set_issue_url("https://github.com/yourusername/mpvg/issues");
+                about.set_application_icon(APP_ID);
+                about.set_version(env!("CARGO_PKG_VERSION"));
+                about.set_copyright("© 2025–2026");
+                about.set_developers(&["Milos", "Claude.ai"]);
+                about.set_comments("Video player for GNOME powered by mpv");
+                about.set_website("https://github.com/m110s/MPVg");
+                about.set_issue_url("https://github.com/m110s/MPVg/issues");
                 about.set_license_type(gtk::License::Gpl30);
+                // Projects whose code, ideas and design MPVg builds on
+                about.add_acknowledgement_section(
+                    Some("Inspired by"),
+                    &[
+                        "Celluloid https://celluloid-player.github.io/",
+                        "EcoTubeHQ Player https://github.com/ecotubehq/player",
+                        "Cine https://github.com/diegopvlk/Cine",
+                    ],
+                );
 
                 // Allow resize for dialog overlay
                 window.set_resizable(true);
@@ -6072,10 +6082,10 @@ pub fn run() -> gtk::glib::ExitCode {
             let icon_theme = gtk::IconTheme::for_display(&display);
 
             // Load compiled gresource with custom icons
-            let gresource_bytes = glib::Bytes::from_static(include_bytes!("../../data/mpvg.gresource"));
+            let gresource_bytes = glib::Bytes::from_static(include_bytes!(concat!(env!("OUT_DIR"), "/mpvg.gresource")));
             if let Ok(resource) = gio::Resource::from_data(&gresource_bytes) {
                 gio::resources_register(&resource);
-                icon_theme.add_resource_path("/com/github/mpvg/icons");
+                icon_theme.add_resource_path("/io/github/m110s/MPVg/icons");
             }
         }
 

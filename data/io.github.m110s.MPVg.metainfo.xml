@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.m110s.MPVg</id>
+
+  <name>MPVg</name>
+  <summary>Watch videos with mpv</summary>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <description>
+    <p>
+      MPVg is a video player for the GNOME desktop built on mpv. The controls float over the
+      video and hide while you watch; files open from the file manager, from bookmarked folders,
+      from the recent list or from a DLNA media server on your network.
+    </p>
+    <ul>
+      <li>mpv playback with hardware decoding (VA-API) and display-synchronized frames</li>
+      <li>Seek bar with preview thumbnails and chapter names</li>
+      <li>Audio and subtitle track menus; add subtitle files by drag and drop</li>
+      <li>Subtitle style: font, size and scale, border, shadow, position and character encoding</li>
+      <li>Remembers the playback position of each file</li>
+      <li>Bookmarked folders, recent files and DLNA/UPnP server browsing with search</li>
+      <li>At the end of a video: stop, repeat, or play the next file in the folder</li>
+      <li>The window takes the shape of the video</li>
+    </ul>
+  </description>
+
+  <!-- SCREENSHOTS -->
+
+  <launchable type="desktop-id">io.github.m110s.MPVg.desktop</launchable>
+
+  <url type="homepage">https://github.com/m110s/MPVg</url>
+  <url type="bugtracker">https://github.com/m110s/MPVg/issues</url>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#8ff0a4</color>
+    <color type="primary" scheme_preference="dark">#145a32</color>
+  </branding>
+
+  <content_rating type="oars-1.1" />
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <releases>
+    <release version="1.0.0" date="2026-12-06">
+      <description>
+        <p>First public release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

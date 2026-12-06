@@ -1,5 +1,5 @@
 {
-    "app-id": "rs.mpvg.MPVg",
+    "app-id": "io.github.m110s.MPVg",
     "runtime": "org.gnome.Platform",
     "runtime-version": "49",
     "sdk": "org.gnome.Sdk",
@@ -163,16 +163,18 @@
                 }
             },
             "build-commands": [
-                "if [ -f ${CARGO_HOME}/config ]; then mv ${CARGO_HOME}/config ${CARGO_HOME}/config.toml; fi",
+                "mkdir -p ${CARGO_HOME} && printf '[source.crates-io]\\nreplace-with = \"vendored-sources\"\\n\\n[source.vendored-sources]\\ndirectory = \"cargo/vendor\"\\n' > ${CARGO_HOME}/config.toml",
                 "cargo --offline build --release",
                 "install -Dm755 target/release/mpvg /app/bin/mpvg",
-                "install -Dm644 data/rs.mpvg.MPVg.desktop /app/share/applications/rs.mpvg.MPVg.desktop",
-                "install -Dm644 icons/mpvg.svg /app/share/icons/hicolor/scalable/apps/rs.mpvg.MPVg.svg"
+                "install -Dm644 data/io.github.m110s.MPVg.desktop /app/share/applications/io.github.m110s.MPVg.desktop",
+                "install -Dm644 data/io.github.m110s.MPVg.metainfo.xml /app/share/metainfo/io.github.m110s.MPVg.metainfo.xml",
+                "install -Dm644 data/icons/scalable/apps/io.github.m110s.MPVg.svg /app/share/icons/hicolor/scalable/apps/io.github.m110s.MPVg.svg"
             ],
             "sources": [
                 {
                     "type": "dir",
-                    "path": "."
+                    "path": "..",
+                    "skip": ["target", "builddir", "repo", ".flatpak-builder", "flatpak/builddir", "flatpak/repo", "flatpak/.flatpak-builder"]
                 },
                 "cargo-sources.json"
             ]

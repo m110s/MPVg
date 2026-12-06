@@ -2,8 +2,8 @@
 Version=1.0
 Type=Application
 Name=MPVg
-Comment=Modern video player powered by MPV
-Icon=rs.mpvg.MPVg
+Comment=Video player powered by mpv
+Icon=io.github.m110s.MPVg
 Exec=mpvg %U
 Terminal=false
 Categories=AudioVideo;Video;Player;GTK;

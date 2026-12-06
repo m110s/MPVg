@@ -913,7 +913,7 @@ dependencies = [
 
 [[package]]
 name = "mpvg"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-channel",
  "chrono",
@@ -926,7 +926,6 @@ dependencies = [
  "libc",
  "libmpv-sys",
  "log",
- "once_cell",
  "roxmltree 0.19.0",
  "rupnp",
  "serde",
