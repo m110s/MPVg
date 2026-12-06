@@ -10,16 +10,32 @@ MPVg plays videos with mpv and keeps the interface out of the way: the controls 
 video and hide while you watch. Files open from the file manager, from bookmarked folders, from the
 recent list or from a DLNA media server on your network.
 
-![MPVg playing a film with subtitles, the floating controls shown](data/screenshots/main.png)
+### Two styles for the controls
+
+The default style has **floating bars** — rounded, with adjustable opacity. Turn on
+*Preferences › General › Interface › Edge-to-edge bars - full transparency* for the other style:
+the bars stretch to the window edges with only a soft gradient behind them, so nothing covers the
+picture. *Popover opacity* sets the background of the menus in both styles.
 
 <table>
   <tr>
-    <td width="50%"><img src="data/screenshots/main-edge.png" alt="Edge-to-edge bars"><br><sub><b>Edge-to-edge bars</b> — the other style for the controls, with a soft gradient.</sub></td>
-    <td width="50%"><img src="data/screenshots/tracks.png" alt="Subtitle menu"><br><sub><b>Subtitle menu</b> — tracks from the file, external files, and <i>Load</i>.</sub></td>
+    <th width="50%">Floating bars (default)</th>
+    <th width="50%">Edge-to-edge bars — full transparency</th>
   </tr>
   <tr>
-    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — subtitle font, size and scale, encoding and style.</sub></td>
-    <td width="50%"></td>
+    <td><img src="data/screenshots/main.png" alt="Floating bars"></td>
+    <td><img src="data/screenshots/main-edge.png" alt="Edge-to-edge bars"></td>
+  </tr>
+  <tr>
+    <td><img src="data/screenshots/tracks.png" alt="Subtitle menu with floating bars"></td>
+    <td><img src="data/screenshots/tracks-edge.png" alt="Subtitle menu with edge-to-edge bars"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><sub><b>Subtitle menu</b> — tracks from the file, external files, and <i>Load</i>.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="data/screenshots/preferences.png" alt="Preferences: subtitle style"><br><sub><b>Preferences › Subtitle</b> — font, size and scale, encoding and style.</sub></td>
+    <td><img src="data/screenshots/preferences-edge.png" alt="Preferences: edge-to-edge bars and popover opacity"><br><sub><b>Preferences › General</b> — the edge-to-edge switch and popover opacity.</sub></td>
   </tr>
 </table>
 

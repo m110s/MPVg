@@ -32,16 +32,24 @@
       <caption>A film with subtitles and the floating controls</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/m110s/MPVg/master/data/screenshots/main-edge.png</image>
-      <caption>Edge-to-edge controls</caption>
-    </screenshot>
-    <screenshot>
       <image>https://raw.githubusercontent.com/m110s/MPVg/master/data/screenshots/tracks.png</image>
       <caption>Subtitle track menu</caption>
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/m110s/MPVg/master/data/screenshots/preferences.png</image>
       <caption>Preferences: subtitle style</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/MPVg/master/data/screenshots/main-edge.png</image>
+      <caption>The other style: edge-to-edge bars, full transparency</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/MPVg/master/data/screenshots/tracks-edge.png</image>
+      <caption>Subtitle track menu with edge-to-edge bars</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/MPVg/master/data/screenshots/preferences-edge.png</image>
+      <caption>Preferences: edge-to-edge bars and popover opacity</caption>
     </screenshot>
   </screenshots>
 
