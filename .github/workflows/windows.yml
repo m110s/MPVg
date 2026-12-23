@@ -1,0 +1,117 @@
+name: Windows build
+
+# Windows version (windows/, GPUI Kit + libmpv): .exe + installer with libmpv in bin\.
+# The result is in Actions › run › Artifacts (setup .exe and a portable folder).
+on:
+  workflow_call:
+  push:
+    branches: [master, windows-gui]
+    paths:
+      - "windows/**"
+      - "crates/**"
+      - "data/icons/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Pinned build with the checksum GitHub reports for the release asset
+  MPV_URL: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z
+  MPV_SHA256: 9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5
+  CARGO_TERM_COLOR: always
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows -> target
+          cache-on-failure: true
+
+      - name: Build mpvg.exe
+        working-directory: windows
+        run: cargo build --release --locked
+
+      - name: Download libmpv
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dl = "$env:RUNNER_TEMP\dl"
+          New-Item -ItemType Directory -Force $dl | Out-Null
+          Invoke-WebRequest -Uri $env:MPV_URL -OutFile "$dl\mpv.7z"
+          $got = (Get-FileHash "$dl\mpv.7z" -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:MPV_SHA256) { throw "Checksum mismatch for ${env:MPV_URL}: $got" }
+          7z x -y "-o$dl\mpv" "$dl\mpv.7z" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z (mpv) failed ($LASTEXITCODE)" }
+
+      - name: Stage files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dl = "$env:RUNNER_TEMP\dl"
+          $stage = "$env:RUNNER_TEMP\stage"
+          New-Item -ItemType Directory -Force "$stage\bin", "$stage\licenses" | Out-Null
+          Copy-Item windows\target\release\mpvg.exe $stage
+          # Which DLLs the .exe imports (log only; static CRT: no vcruntime140.dll)
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          if ($dumpbin) { & $dumpbin.FullName /nologo /dependents "$stage\mpvg.exe" }
+          Copy-Item LICENSE "$stage\licenses\MPVg-LICENSE.txt"
+          Copy-Item (Get-ChildItem -Recurse "$dl\mpv" -Filter libmpv-2.dll | Select-Object -First 1).FullName "$stage\bin"
+
+          @"
+          MPVg bundles this library in the bin folder, unchanged:
+
+          mpv (libmpv-2.dll), GPL v3 build by shinchiro/mpv-winbuild-cmake
+            https://mpv.io/  -  source: https://github.com/mpv-player/mpv
+            build: $env:MPV_URL
+          "@ | Set-Content -Encoding utf8 "$stage\licenses\README.txt"
+
+          Get-ChildItem -Recurse $stage | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          $version = (Select-String -Path windows\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          # Release (tag v*): version only; otherwise version-commit
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/v*') { $version } else { "$version-$($env:GITHUB_SHA.Substring(0, 7))" }
+          "BUILD_TAG=$tag" >> $env:GITHUB_ENV
+          & $iscc "/DAppVersion=$version" "/DBuildTag=$tag" "/DStageDir=$env:RUNNER_TEMP\stage" "/DOutputDir=$env:RUNNER_TEMP\dist" windows\installer\mpvg.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem "$env:RUNNER_TEMP\dist"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MPVg-${{ env.BUILD_TAG }}-setup
+          path: ${{ runner.temp }}/dist/*.exe
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MPVg-${{ env.BUILD_TAG }}-portable
+          path: ${{ runner.temp }}/stage
+
+  core-tests:
+    # mpvg-core is shared with the Linux version: do its tests pass on Windows too
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: mpvg-core tests
+        run: cargo test -p mpvg-core --locked

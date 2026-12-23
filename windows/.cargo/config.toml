@@ -1,0 +1,4 @@
+# Static C runtime (like Zed): the .exe does not need VCRUNTIME140.dll, which is often
+# missing on a clean Windows (new VM, Windows Sandbox)
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

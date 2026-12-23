@@ -1,4 +1,5 @@
 /target
+/windows/target
 # Flatpak build (local)
 /flatpak/builddir
 /flatpak/repo

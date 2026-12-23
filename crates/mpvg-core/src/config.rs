@@ -128,9 +128,10 @@ pub struct Config {
 }
 
 fn default_true() -> bool { true }
-fn default_hwdec() -> String { "vaapi".into() }
+// Windows: mpv picks D3D11VA / NVDEC itself; Linux: VAAPI (AMD/Intel)
+fn default_hwdec() -> String { if cfg!(windows) { "auto".into() } else { "vaapi".into() } }
 fn default_video_sync() -> String { "display-resample".into() }
-fn default_sub_font() -> String { "Roboto".into() }
+fn default_sub_font() -> String { if cfg!(windows) { "Segoe UI".into() } else { "Roboto".into() } }
 fn default_sub_font_size() -> i32 { 44 }
 fn default_sub_scale() -> i32 { 100 }
 fn default_sub_border_size() -> f64 { 3.0 }

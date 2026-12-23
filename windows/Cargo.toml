@@ -1,0 +1,52 @@
+[package]
+name = "mpvg-windows"
+version = "1.0.0"
+edition = "2021"
+description = "MPVg for Windows (GPUI Kit UI over mpvg-core, libmpv video)"
+license = "GPL-3.0-or-later"
+
+# Its own workspace and Cargo.lock: the GPUI stack stays out of the Linux / Flatpak build
+[workspace]
+
+[[bin]]
+name = "mpvg"
+path = "src/main.rs"
+
+[dependencies]
+mpvg-core = { path = "../crates/mpvg-core" }
+# Pinned exactly: GPUI APIs move between releases (same as gSubtitler / Torrenter / MKV Processor)
+gpui-kit = "=1.0.0"
+rfd = "0.15"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+futures = "0.3"
+dirs = "5.0"
+# Video frames for GPUI (RenderImage takes image::Frame; same version as GPUI's)
+image = { version = "0.25", default-features = false }
+smallvec = "1"
+# libmpv is loaded at run time (bin\libmpv-2.dll next to the .exe): no import library to build against
+libloading = "0.8"
+# OpenGL functions for mpv's render API (offscreen context, see mpv/gl_context.rs)
+gl = "0.14"
+
+[build-dependencies]
+# Icon and VERSIONINFO in the .exe (build.rs; does nothing on Linux)
+embed-resource = "3"
+
+[target.'cfg(windows)'.dependencies]
+winapi = { version = "0.3", features = ["winuser", "wingdi", "winreg", "shellapi", "fileapi", "libloaderapi", "errhandlingapi", "winerror", "handleapi", "winnt", "winbase", "namedpipeapi", "minwindef", "windef", "d3d11", "d3dcommon", "dxgi", "dxgiformat", "dxgitype", "unknwnbase"] }
+raw-window-handle = "0.6"
+
+[target.'cfg(unix)'.dependencies]
+# Development on Linux: offscreen GL context without a window (EGL surfaceless)
+khronos-egl = { version = "6", features = ["dynamic"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1

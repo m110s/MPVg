@@ -5,3 +5,4 @@
 pub mod config;
 pub mod dlna;
 pub mod media;
+pub mod tracks;
