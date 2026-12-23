@@ -113,9 +113,16 @@ impl AppView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
                     this.close_popover(cx);
-                    if cfg!(not(windows)) && !window.is_fullscreen() {
+                    // Windows: the bar is a caption area (WindowControlArea::Drag); the system
+                    // moves the window (and maximizes on double-click) only if the press is not
+                    // handled here — GPUI swallows WM_NCLBUTTONDOWN when propagation stops
+                    if cfg!(windows) {
+                        this.header_press = true;
+                        return;
+                    }
+                    cx.stop_propagation();
+                    if !window.is_fullscreen() {
                         if e.click_count == 2 {
                             window.zoom_window();
                         } else {

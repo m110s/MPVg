@@ -30,6 +30,22 @@ pub fn hide_cursor(window: &Window) {
     let _ = window;
 }
 
+/// Moves the window with the pressed mouse (video area drag). GPUI's `start_window_move`
+/// does nothing on Windows: the system move loop is started here instead. Posted, not
+/// sent — the modal loop must not run inside a GPUI event handler.
+pub fn start_window_move(window: &Window) {
+    #[cfg(windows)]
+    unsafe {
+        use winapi::um::winuser::{HTCAPTION, PostMessageW, ReleaseCapture, SC_MOVE, WM_SYSCOMMAND};
+        let Some(hwnd) = hwnd(window) else { return };
+        // GPUI captured the mouse on the press; the move loop needs it free
+        ReleaseCapture();
+        PostMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE | HTCAPTION as usize, 0);
+    }
+    #[cfg(not(windows))]
+    window.start_window_move();
+}
+
 /// Screen saver / display sleep / system sleep blocked while `on`
 pub fn keep_awake(on: bool) {
     #[cfg(windows)]

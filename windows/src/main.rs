@@ -132,6 +132,9 @@ pub struct AppView {
     pub cursor_hidden: bool,
     /// Left button went down on the video (not on a bar): dragging moves the window
     pub drag_start: Option<Point<Pixels>>,
+    /// Windows: the press on the header bar is left to the system (caption → window move),
+    /// so it reaches the root handler too — which must then ignore it
+    pub header_press: bool,
     pub popover: Option<Pop>,
     /// Buttons that open popovers: their bounds from the last frame
     pub anchors: Rc<RefCell<HashMap<Pop, Bounds<Pixels>>>>,
@@ -206,6 +209,7 @@ impl AppView {
             over_controls: false,
             cursor_hidden: false,
             drag_start: None,
+            header_press: false,
             popover: None,
             anchors: Default::default(),
             browse,
@@ -411,7 +415,7 @@ impl Render for AppView {
                         this.drag_start = None;
                     } else if draggable && f32::from(d.x).powi(2) + f32::from(d.y).powi(2) > 36. {
                         this.drag_start = None;
-                        window.start_window_move();
+                        win32::start_window_move(window);
                     }
                 }
             }))
@@ -424,6 +428,9 @@ impl Render for AppView {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     this.on_mouse_activity(e.position, cx);
+                    if std::mem::take(&mut this.header_press) {
+                        return;
+                    }
                     let had_popover = this.popover.is_some();
                     this.drag_start = Some(e.position);
                     this.close_popover(cx);
