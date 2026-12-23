@@ -211,7 +211,7 @@ impl AppView {
         }
     }
 
-    pub fn render_dlna_popover(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_dlna_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let server = self.config.get_dlna_server();
         let header = match &server {
             Some((_, name)) => format!("DLNA: {name}"),
@@ -253,7 +253,7 @@ impl AppView {
             .when_some(crumbs, |d, crumbs| {
                 d.child(nav_header("dlna-back", crumbs, true, cx.listener(|this, _, window, cx| this.dlna_back(window, cx))))
             })
-            .when(server.is_some(), |d| d.child(search_field(&self.dlna.search)))
+            .when(server.is_some(), |d| d.child(search_field(&self.dlna.search, window, cx)))
             .child(separator())
             .child(list_area("dlna-list", rows))
             .into_any_element()

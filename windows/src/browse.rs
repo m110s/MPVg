@@ -59,9 +59,19 @@ fn query(input: &Entity<InputState>, cx: &App) -> String {
     input.read(cx).value().trim().to_lowercase()
 }
 
-/// Search field of a header popover
-pub fn search_field(input: &Entity<InputState>) -> impl IntoElement {
-    div().px(px(4.)).py(px(4.)).child(Input::new(input).small().cleanable(true).prefix(lucide("search", 14.).text_color(white(0.6))))
+/// Search field of a header popover: a thin accent border while focused instead of
+/// GPUI Kit's double focus ring (as in Torrenter)
+pub fn search_field(input: &Entity<InputState>, window: &Window, cx: &App) -> impl IntoElement {
+    let focused = input.read(cx).focus_handle(cx).is_focused(window);
+    let accent = crate::fluent::fluent(cx).accent;
+    div().px(px(4.)).py(px(4.)).child(
+        Input::new(input)
+            .small()
+            .cleanable(true)
+            .focus_bordered(false)
+            .when(focused, |i| i.border_color(accent))
+            .prefix(lucide("search", 14.).text_color(white(0.6))),
+    )
 }
 
 /// Back button + breadcrumb (ellipsized at the start: the current folder stays visible)
@@ -175,7 +185,7 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn render_open_popover(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_open_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let q = query(&self.browse.open_search, cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         if self.browse.nav.is_empty() {
@@ -247,7 +257,7 @@ impl AppView {
             .when_some(crumbs, |d, crumbs| {
                 d.child(nav_header("open-back", crumbs, true, cx.listener(|this, _, window, cx| this.folder_back(window, cx))))
             })
-            .child(search_field(&self.browse.open_search))
+            .child(search_field(&self.browse.open_search, window, cx))
             .child(separator())
             .child(list_area("open-list", rows))
             .into_any_element()
@@ -262,7 +272,7 @@ impl AppView {
         });
     }
 
-    pub fn render_recent_popover(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_recent_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let q = query(&self.browse.recent_search, cx);
         let all = self.config.get_recent_files();
         let files: Vec<_> = all.iter().filter(|f| f.matches_search(&q)).cloned().collect();
@@ -332,7 +342,7 @@ impl AppView {
             .flex_col()
             .min_h_0()
             .w(px(RECENT_WIDTH))
-            .child(search_field(&self.browse.recent_search))
+            .child(search_field(&self.browse.recent_search, window, cx))
             .child(separator())
             .child(list_area("recent-list", rows))
             .when(!all.is_empty(), |d| {

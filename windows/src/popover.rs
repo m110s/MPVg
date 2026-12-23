@@ -142,6 +142,11 @@ impl AppView {
             return;
         }
         self.close_popover(cx);
+        // Switching from a popover with a search field: its "focus back to the player"
+        // must not take the focus from the new popover's search field
+        if pop.has_input() {
+            self.refocus = false;
+        }
         self.popover = Some(pop);
         self.show_controls(cx);
         match pop {
