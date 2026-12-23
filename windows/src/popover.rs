@@ -38,6 +38,10 @@ const ARROW_W: f32 = 20.;
 const RADIUS: f32 = 12.;
 /// Gap between the button and the arrow's tip (Linux: offset 5)
 const GAP: f32 = 5.;
+/// Distance kept from the window's edges
+const MARGIN: f32 = 8.;
+/// Tallest popover (Linux: ScrolledWindow max-content-height 450)
+const MAX_HEIGHT: f32 = 450.;
 
 /// Rounded rectangle with the arrow on top (`below`) or at the bottom, the tip at `tip_x`
 fn paint_bubble(window: &mut Window, b: Bounds<Pixels>, below: bool, tip_x: f32, fill: bool, color: Hsla) {
@@ -97,8 +101,9 @@ pub fn bubble(below: bool, tip_x: Pixels, opacity: f32) -> impl IntoElement {
 }
 
 /// Content of a bubble at `tip` (the arrow's point): padding for the arrow, clicks
-/// and scrolling stay inside
-pub fn bubble_at(id: &'static str, tip: Point<Pixels>, below: bool, opacity: f32, content: AnyElement) -> AnyElement {
+/// and scrolling stay inside. `max_h` limits the body (without the arrow); the content
+/// is a flex column whose list part shrinks and scrolls.
+pub fn bubble_at(id: &'static str, tip: Point<Pixels>, below: bool, opacity: f32, max_h: Pixels, content: AnyElement) -> AnyElement {
     let body = div()
         .id(id)
         .occlude()
@@ -109,12 +114,21 @@ pub fn bubble_at(id: &'static str, tip: Point<Pixels>, below: bool, opacity: f32
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .on_scroll(|_, _, cx| cx.stop_propagation())
         .child(bubble(below, tip.x, opacity))
-        .child(div().relative().p(px(6.)).text_color(rgb(0xffffff)).child(content));
+        .child(
+            div()
+                .relative()
+                .p(px(6.))
+                .max_h(max_h)
+                .flex()
+                .flex_col()
+                .text_color(rgb(0xffffff))
+                .child(content),
+        );
     deferred(
         anchored()
             .position(tip)
             .anchor(if below { Anchor::TopCenter } else { Anchor::BottomCenter })
-            .snap_to_window_with_margin(px(8.))
+            .snap_to_window_with_margin(px(MARGIN))
             .child(body),
     )
     .with_priority(1)
@@ -197,6 +211,9 @@ impl AppView {
         let c = anchor.center();
         let tip = if below { point(c.x, anchor.bottom() + px(GAP)) } else { point(c.x, anchor.top() - px(GAP)) };
         let opacity = self.config.popover_opacity.clamp(30, 100) as f32 / 100.;
-        Some(bubble_at("popover", tip, below, opacity, content))
+        // Room between the arrow's tip and the window edge on the popover's side
+        let room = if below { window.viewport_size().height - tip.y } else { tip.y };
+        let max_h = (room - px(MARGIN + ARROW_H)).min(px(MAX_HEIGHT)).max(px(120.));
+        Some(bubble_at("popover", tip, below, opacity, max_h, content))
     }
 }

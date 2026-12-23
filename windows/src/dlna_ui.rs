@@ -246,6 +246,7 @@ impl AppView {
         div()
             .flex()
             .flex_col()
+            .min_h_0()
             .min_w(px(POPOVER_MIN_WIDTH))
             .max_w(px(POPOVER_MAX_WIDTH))
             .child(div().px(px(8.)).py(px(6.)).truncate().font_weight(FontWeight::BOLD).text_color(white(0.85)).child(header))

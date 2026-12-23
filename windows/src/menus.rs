@@ -2,6 +2,7 @@
 //! and the row / separator / label pieces the list popovers share.
 
 use crate::AppView;
+use crate::browse::scroll_list;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use mpvg_core::tracks::track_label;
@@ -11,6 +12,8 @@ pub const HOVER: f32 = 0.1;
 pub const PRESSED: f32 = 0.15;
 /// Track names are ellipsized at this many characters (Linux: 26)
 const TRACK_CHARS: usize = 26;
+/// Track lists scroll when the popover reaches its height limit (`bubble_at`)
+const TRACKS_MAX_HEIGHT: f32 = 450.;
 
 pub fn white(alpha: f32) -> Hsla {
     hsla(0., 0., 1., alpha)
@@ -92,12 +95,13 @@ impl AppView {
         div()
             .flex()
             .flex_col()
+            .min_h_0()
             .min_w(px(160.))
-            .children(self.audio_tracks.iter().map(|t| {
+            .child(scroll_list("audio-tracks", TRACKS_MAX_HEIGHT).children(self.audio_tracks.iter().map(|t| {
                 let id = t.id;
                 track_row(("audio", id as u64), track_label(t), t.external_filename.clone(), t.selected)
                     .on_click(cx.listener(move |this, _, _, cx| this.select_audio_track(id, cx)))
-            }))
+            })))
             .into_any_element()
     }
 
@@ -109,6 +113,7 @@ impl AppView {
         div()
             .flex()
             .flex_col()
+            .min_h_0()
             .min_w(px(160.))
             .child(
                 track_row("sub-off", "Disabled".into(), None, none_selected)
@@ -125,11 +130,11 @@ impl AppView {
                     })),
             )
             .when(!self.sub_tracks.is_empty(), |d| d.child(separator()))
-            .children(self.sub_tracks.iter().map(|t| {
+            .child(scroll_list("sub-tracks", TRACKS_MAX_HEIGHT).children(self.sub_tracks.iter().map(|t| {
                 let id = t.id;
                 track_row(("sub", id as u64), track_label(t), t.external_filename.clone(), t.selected)
                     .on_click(cx.listener(move |this, _, _, cx| this.select_subtitle_track(id, cx)))
-            }))
+            })))
             .into_any_element()
     }
 

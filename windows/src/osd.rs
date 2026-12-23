@@ -434,7 +434,7 @@ impl AppView {
                     .child(format_time(t, self.duration >= 3600.)),
             );
         let tip = point(x, bar.center().y - px(PREVIEW_GAP));
-        Some(bubble_at("seek-preview", tip, false, 0.85, content.into_any_element()))
+        Some(bubble_at("seek-preview", tip, false, 0.85, px(10000.), content.into_any_element()))
     }
 
     // ── Volume OSD, welcome page ─────────────────────────────────────────────

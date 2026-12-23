@@ -10,6 +10,7 @@ use crate::menus::{empty_label, lucide, mpvg_icon, row, separator, white};
 use crate::AppView;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::Sizable as _;
+use gpui_kit::component::scroll::{Scrollable, ScrollableElement as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use mpvg_core::media::{FolderEntry, list_folder};
@@ -101,7 +102,16 @@ pub fn nav_header(id: &'static str, path: String, can_go_back: bool, on_back: im
 
 /// Scrollable list area of the header popovers
 pub fn list_area(id: &'static str, rows: Vec<AnyElement>) -> impl IntoElement {
-    div().id(id).max_h(px(LIST_MAX_HEIGHT)).overflow_y_scroll().flex().flex_col().children(rows)
+    scroll_list(id, LIST_MAX_HEIGHT).children(rows)
+}
+
+/// Vertical list that gives way when the popover is limited by the window height
+/// (`bubble_at`'s max height): it shrinks first and scrolls, the rest stays visible.
+/// The id also keys the scroll position (Scrollable's default is the call site, which
+/// would give every list one shared position).
+pub fn scroll_list(id: impl Into<ElementId>, max_h: f32) -> Scrollable<Stateful<Div>> {
+    let id = id.into();
+    div().id(id.clone()).max_h(px(max_h)).min_h_0().flex_shrink(1.).flex().flex_col().overflow_y_scrollbar().id(id)
 }
 
 /// Folder / video row: icon, name (bold, one line), optional dim second line, › for folders
@@ -224,6 +234,7 @@ impl AppView {
         div()
             .flex()
             .flex_col()
+            .min_h_0()
             .min_w(px(POPOVER_MIN_WIDTH))
             .max_w(px(POPOVER_MAX_WIDTH))
             .child(
@@ -319,6 +330,7 @@ impl AppView {
         div()
             .flex()
             .flex_col()
+            .min_h_0()
             .w(px(RECENT_WIDTH))
             .child(search_field(&self.browse.recent_search))
             .child(separator())
