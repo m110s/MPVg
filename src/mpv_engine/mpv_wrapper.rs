@@ -205,9 +205,7 @@ impl MpvWrapper {
             // Watch-later: MPV's built-in resume system (same approach as Celluloid)
             // MPV saves/restores playback position automatically
             let watch_later_dir = {
-                let mut path = dirs::config_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-                path.push("mpvg");
-                path.push("watch_later");
+                let path = mpvg_core::media::watch_later_dir();
                 std::fs::create_dir_all(&path).ok();
                 path.to_string_lossy().to_string()
             };
@@ -556,40 +554,10 @@ impl MpvWrapper {
             mpv_command(self.mpv_ctx, args.as_ptr() as *mut _);
         }
         // Cleanup: keep at most 1000 watch-later files, delete oldest
-        Self::cleanup_watch_later_dir(1000);
+        mpvg_core::media::cleanup_watch_later_dir(1000);
     }
 
     /// Remove oldest watch-later files if count exceeds max_files
-    fn cleanup_watch_later_dir(max_files: usize) {
-        let dir = {
-            let mut path = dirs::config_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-            path.push("mpvg");
-            path.push("watch_later");
-            path
-        };
-        let entries: Vec<_> = match std::fs::read_dir(&dir) {
-            Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
-            Err(_) => return,
-        };
-        if entries.len() <= max_files {
-            return;
-        }
-        // Sort by modification time, oldest first
-        let mut files: Vec<_> = entries.into_iter()
-            .filter_map(|e| {
-                let meta = e.metadata().ok()?;
-                let mtime = meta.modified().ok()?;
-                Some((e.path(), mtime))
-            })
-            .collect();
-        files.sort_by_key(|(_, mtime)| *mtime);
-        // Delete oldest files to get back to max_files
-        let to_remove = files.len().saturating_sub(max_files);
-        for (path, _) in files.iter().take(to_remove) {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-
     /// Last values mpv reported for the observed properties (no call into mpv).
     pub fn observed(&self) -> ObservedState {
         self.observed.get()

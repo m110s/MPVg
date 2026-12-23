@@ -162,6 +162,49 @@ impl DlnaClient {
         })
     }
 
+    /// Recursive search below `object_id` (case-insensitive substring of the title),
+    /// down to `max_depth` folder levels. Each result carries its folder path
+    /// ("Video / Movies"). `cancelled` is checked before every step, so closing the
+    /// popover stops a running search.
+    pub fn search_recursive(
+        &self,
+        object_id: &str,
+        query: &str,
+        max_depth: i32,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Vec<(DlnaItem, String)> {
+        self.search_level(object_id, &query.to_lowercase(), 0, max_depth, "", cancelled)
+    }
+
+    fn search_level(
+        &self,
+        object_id: &str,
+        query_lower: &str,
+        depth: i32,
+        max_depth: i32,
+        path: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Vec<(DlnaItem, String)> {
+        if cancelled() {
+            return vec![];
+        }
+        let Ok(items) = self.browse(object_id, 0) else { return vec![] };
+        let mut results = vec![];
+        for item in items {
+            if cancelled() {
+                return vec![];
+            }
+            if item.title.to_lowercase().contains(query_lower) {
+                results.push((item.clone(), path.to_string()));
+            }
+            if item.is_container && depth < max_depth {
+                let sub_path = if path.is_empty() { item.title.clone() } else { format!("{} / {}", path, item.title) };
+                results.extend(self.search_level(&item.id, query_lower, depth + 1, max_depth, &sub_path, cancelled));
+            }
+        }
+        results
+    }
+
     /// Device description for `url`, cached per server (invalidated when the server changes).
     async fn device(&self, url: &str) -> Result<rupnp::Device, Box<dyn Error>> {
         if let Some((cached_url, device)) = self.device_cache.borrow().as_ref() {

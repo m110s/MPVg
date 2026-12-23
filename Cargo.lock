@@ -919,13 +919,24 @@ dependencies = [
  "chrono",
  "dirs",
  "env_logger",
- "futures-util",
  "gl",
  "gtk4",
  "libadwaita",
  "libc",
  "libmpv-sys",
  "log",
+ "mpvg-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mpvg-core"
+version = "1.0.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "futures-util",
  "roxmltree 0.19.0",
  "rupnp",
  "serde",

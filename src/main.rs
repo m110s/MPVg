@@ -6,8 +6,8 @@ static GLOBAL: System = System;
 
 mod styles;
 mod mpv_engine;
-mod dlna;
-mod config;
+// Settings, recent files and the DLNA client are shared with the Windows version
+use mpvg_core::{config, dlna};
 
 fn main() -> gtk::glib::ExitCode {
     // Force OpenGL backend to avoid Vulkan warnings

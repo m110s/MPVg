@@ -1,0 +1,18 @@
+[package]
+name = "mpvg-core"
+version = "1.0.0"
+edition = "2021"
+description = "MPVg logic without UI: settings, recent files, DLNA client, folder browsing"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+# DLNA: UPnP client for browsing media servers
+rupnp = "3.0"
+tokio = { version = "1.0", features = ["rt-multi-thread", "macros", "time"] }
+futures-util = "0.3"
+roxmltree = "0.19"  # XML parser for DIDL-Lite
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+dirs = "5.0"
+chrono = { version = "0.4", features = ["serde"] }

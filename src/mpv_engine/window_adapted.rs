@@ -17,61 +17,7 @@ use super::thumbnailer::{Thumb, Thumbnailer};
 
 const APP_ID: &str = "io.github.m110s.MPVg";
 
-fn format_time(seconds: f64, show_hours: bool) -> String {
-    let total_secs = seconds as i32;
-    let h = total_secs / 3600;
-    let m = (total_secs % 3600) / 60;
-    let s = total_secs % 60;
-    if show_hours {
-        format!("{:01}:{:02}:{:02}", h, m, s)
-    } else {
-        format!("{:02}:{:02}", m, s)
-    }
-}
-
-const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "mkv", "avi", "webm", "mov", "flv", "wmv", "m4v", "ts", "mpg", "mpeg", "3gp", "ogv",
-];
-
-/// Find the next video file in the same folder, sorted alphabetically (case-insensitive).
-/// Returns None if current file is the last or only video in the folder.
-fn find_next_video_in_folder(current: &std::path::Path) -> Option<String> {
-    let parent = current.parent()?;
-    let current_name = current.file_name()?.to_str()?;
-
-    let mut videos: Vec<String> = std::fs::read_dir(parent)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let path = e.path();
-            if !path.is_file() {
-                return None;
-            }
-            let ext = path.extension()?.to_str()?.to_lowercase();
-            if VIDEO_EXTENSIONS.contains(&ext.as_str()) {
-                Some(path.to_string_lossy().to_string())
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    videos.sort_by(|a, b| {
-        let a_name = std::path::Path::new(a).file_name().unwrap_or_default().to_str().unwrap_or("");
-        let b_name = std::path::Path::new(b).file_name().unwrap_or_default().to_str().unwrap_or("");
-        a_name.to_lowercase().cmp(&b_name.to_lowercase())
-    });
-
-    let current_idx = videos.iter().position(|v| {
-        std::path::Path::new(v).file_name().and_then(|n| n.to_str()) == Some(current_name)
-    })?;
-
-    if current_idx + 1 < videos.len() {
-        Some(videos[current_idx + 1].clone())
-    } else {
-        None
-    }
-}
+use mpvg_core::media::{find_next_video_in_folder, format_time};
 
 /// Header popovers (Open, DLNA) size to their content within this range.
 const POPOVER_MIN_WIDTH: i32 = 220;
@@ -252,67 +198,6 @@ fn find_parent_listbox(widget: &gtk::Widget) -> Option<gtk::ListBox> {
         current = w.parent();
     }
     None
-}
-
-/// Recursive search helper function for DLNA
-fn recursive_search_helper(
-    client: &DlnaClient,
-    object_id: &str,
-    query: &str,
-    current_depth: i32,
-    max_depth: i32,
-    current_path: &str,
-    search_active: &Rc<RefCell<bool>>,
-) -> Vec<(DlnaItem, String)> {
-    // Check if search was cancelled (popover closed)
-    if !*search_active.borrow() {
-        return vec![];
-    }
-
-    let mut results = vec![];
-
-    // Browse current folder
-    let items = match client.browse(object_id, 0) {
-        Ok(items) => items,
-        Err(_) => return results,
-    };
-
-    let query_lower = query.to_lowercase();
-
-    for item in items {
-        // Check if search was cancelled
-        if !*search_active.borrow() {
-            return vec![];
-        }
-
-        // Check if item matches query
-        if item.title.to_lowercase().contains(&query_lower) {
-            results.push((item.clone(), current_path.to_string()));
-        }
-
-        // Recurse into subfolders if within depth limit
-        if item.is_container && current_depth < max_depth {
-            let sub_path = if current_path.is_empty() {
-                item.title.clone()
-            } else {
-                format!("{} / {}", current_path, item.title)
-            };
-
-            // Recursive call
-            let sub_results = recursive_search_helper(
-                client,
-                &item.id,
-                query,
-                current_depth + 1,
-                max_depth,
-                &sub_path,
-                search_active,
-            );
-            results.extend(sub_results);
-        }
-    }
-
-    results
 }
 
 /// Video display size from ffprobe — used ONLY to size the window before it is shown
@@ -2276,7 +2161,7 @@ pub fn run() -> gtk::glib::ExitCode {
 
                     // Perform recursive search (max depth 2)
                     let client = dlna_client.borrow();
-                    let results = recursive_search_helper(&client, &current_id, &query_clone, 0, 2, "", &search_active);
+                    let results = client.search_recursive(&current_id, &query_clone, 2, &|| !*search_active.borrow());
 
                     // Check if search was cancelled
                     if !*search_active.borrow() {
