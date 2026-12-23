@@ -8,7 +8,8 @@
 
 MPVg plays videos with mpv and keeps the interface out of the way: the controls float over the
 video and hide while you watch. Files open from the file manager, from bookmarked folders, from the
-recent list or from a DLNA media server on your network.
+recent list or from a DLNA media server on your network. It also runs on Windows 10 / 11, see
+[Install (Windows)](#install-windows).
 
 ### Two styles for the controls
 
@@ -78,6 +79,20 @@ mpv, FFmpeg and libplacebo; the GNOME 50 runtime comes from [Flathub](https://fl
 A newer version is installed the same way, over the old one. Remove: `flatpak uninstall --user io.github.m110s.MPVg`
 
 Build the bundle yourself: `./flatpak/build.sh` (add `--install` to install it).
+
+## Install (Windows)
+
+From the [latest release](https://github.com/m110s/MPVg/releases/latest) (Windows 10 / 11, 64-bit):
+
+- `MPVg-<version>-setup.exe` — installer; installs for the current user without administrator
+  rights (or for all users) and can add MPVg to "Open with" for video files (never as the
+  default app).
+- `MPVg-<version>-portable.zip` — the same files as a folder; unpack it and run `mpvg.exe`.
+
+Both include mpv; nothing else needs to be installed. The installer is not signed, so Windows
+SmartScreen may warn the first time: *More info › Run anyway*. Settings are stored in
+`%APPDATA%\mpvg`. The Windows version has the same features and look (built with GPUI Kit), see
+[windows/README.md](windows/README.md).
 
 ## Building from source
 

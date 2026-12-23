@@ -4201,7 +4201,7 @@ dependencies = [
 
 [[package]]
 name = "mpvg-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "dirs 5.0.1",
@@ -4215,7 +4215,7 @@ dependencies = [
 
 [[package]]
 name = "mpvg-windows"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "dirs 5.0.1",
  "embed-resource",

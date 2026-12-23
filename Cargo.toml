@@ -6,7 +6,7 @@ exclude = ["windows"]
 # Cargo.toml
 [package]
 name = "mpvg"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Video player for GNOME powered by mpv (Rust + GTK4 + libadwaita)"
 license = "GPL-3.0-or-later"

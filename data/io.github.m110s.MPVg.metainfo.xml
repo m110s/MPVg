@@ -71,6 +71,11 @@
   </supports>
 
   <releases>
+    <release version="1.1.0" date="2026-12-23">
+      <description>
+        <p>MPVg for Windows: the same player for Windows 10 and 11, built with GPUI Kit. No visible changes on Linux; the code without UI is now shared with the Windows version.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-06">
       <description>
         <p>First public release.</p>
