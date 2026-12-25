@@ -302,6 +302,8 @@ pub fn apply(dark: bool, mica: bool, font_size: f32, cx: &mut App) {
         t.radius_lg = px(8.);
         // Windows 11: the scrollbar shows while the pointer is over the area.
         t.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
+        // Notifications top right, just below the floating header (window buttons stay free)
+        t.notification.margins.top = px(74.);
 
         // gpui-kit's Root paints this under the whole window: over Mica it must
         // be clear or the backdrop never shows (the window looked plain white).

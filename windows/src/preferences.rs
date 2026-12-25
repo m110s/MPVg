@@ -529,8 +529,6 @@ impl PreferencesView {
                     .gap(s(4.))
                     .child(
                         Button::new(SharedString::from(format!("{id}-minus")))
-                            .ghost()
-                            .small()
                             .disabled(disabled || value <= min)
                             .child(glyph(icon::REMOVE))
                             .on_click(cx.listener(change(-step))),
@@ -538,8 +536,6 @@ impl PreferencesView {
                     .child(div().w(s(56.)).flex().justify_center().child(format!("{value:.digits$}")))
                     .child(
                         Button::new(SharedString::from(format!("{id}-plus")))
-                            .ghost()
-                            .small()
                             .disabled(disabled || value >= max)
                             .child(glyph(icon::ADD))
                             .on_click(cx.listener(change(step))),
@@ -589,7 +585,6 @@ impl PreferencesView {
             .child(row_title(f, title, Some(subtitle)))
             .child(
                 Button::new(id)
-                    .ghost()
                     .child(
                         div()
                             .flex()

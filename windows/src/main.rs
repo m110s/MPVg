@@ -269,13 +269,13 @@ impl AppView {
     pub fn toast(&self, text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         let text: SharedString = text.into();
         app_log!("[toast] {}", text);
-        window.push_notification(Notification::info(text), cx);
+        crate::widgets::notify(Notification::info(text), false, window, cx);
     }
 
     pub fn toast_error(&self, text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         let text: SharedString = text.into();
         app_log!("[toast] {}", text);
-        window.push_notification(Notification::error(text), cx);
+        crate::widgets::notify(Notification::error(text), true, window, cx);
     }
 
     /// Settings changed in the app (time mode, volume …): save right away

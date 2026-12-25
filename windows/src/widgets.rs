@@ -2,9 +2,20 @@
 
 use crate::fluent::{Fluent, glyph, s};
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
+
+/// Every notification goes through here: thin accent border (red for errors) and
+/// rounded corners. The place stays GPUI Kit's own (top right), clear of the buttons below.
+pub fn notify(note: Notification, error: bool, window: &mut Window, cx: &mut App) {
+    let f = crate::fluent::fluent(cx);
+    let edge = if error { f.critical } else { f.accent };
+    let note = note.border_color(edge).rounded(px(8.));
+    // Deferred: at startup (file from the command line) the window has no Root yet
+    window.defer(cx, move |window, cx| window.push_notification(note, cx));
+}
 
 /// Menu item with 14 px text and a taller row, like the menus of Windows 11.
 ///
