@@ -1,6 +1,6 @@
 [package]
 name = "mpvg-windows"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2021"
 description = "MPVg for Windows (GPUI Kit UI over mpvg-core, libmpv video)"
 license = "GPL-3.0-or-later"

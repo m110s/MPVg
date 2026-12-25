@@ -71,6 +71,13 @@
   </supports>
 
   <releases>
+    <release version="1.1.1" date="2026-12-25">
+      <description>
+        <ul>
+          <li>Windows: the tabs in Preferences are folders on one surface with the title, which slowly darkens down to the line under them; the selected tab opens into the page</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-23">
       <description>
         <p>MPVg for Windows: the same player for Windows 10 and 11, built with GPUI Kit. No visible changes on Linux; the code without UI is now shared with the Windows version.</p>

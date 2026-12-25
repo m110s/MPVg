@@ -1,6 +1,6 @@
 ; Inno Setup 6 — MPVg for Windows.
 ; Built by CI (.github/workflows/windows.yml); by hand:
-;   iscc /DAppVersion=1.1.0 /DStageDir=<folder with mpvg.exe and bin\> /DOutputDir=<out> mpvg.iss
+;   iscc /DAppVersion=1.1.1 /DStageDir=<folder with mpvg.exe and bin\> /DOutputDir=<out> mpvg.iss
 ; StageDir: mpvg.exe, bin\libmpv-2.dll (the app looks there first) and licenses\.
 
 #ifndef AppVersion
