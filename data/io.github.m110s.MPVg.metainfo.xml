@@ -71,6 +71,15 @@
   </supports>
 
   <releases>
+    <release version="1.1.2" date="2026-12-25">
+      <description>
+        <ul>
+          <li>Windows: notifications have a thin accent border (red for errors) and rounded corners; they show just below the header</li>
+          <li>Windows: choices and − / + in Preferences are real buttons with a border</li>
+          <li>Windows: fixed a crash when mpv could not start and the app was opened with a file</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.1" date="2026-12-25">
       <description>
         <ul>
