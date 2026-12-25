@@ -5,7 +5,7 @@
 //! too. Left out: Video Sync (the Windows renderer times frames by the audio clock).
 
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
-use crate::widgets::{group, menu_item, row, row_title, view_switcher};
+use crate::widgets::{dialog_tabs, group, menu_item, row, row_title};
 use crate::{AppView, app_log};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
@@ -142,7 +142,7 @@ impl PreferencesView {
 impl Render for PreferencesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
-        let height = (f32::from(window.viewport_size().height) - 150.).max(320.);
+        let height = (f32::from(window.viewport_size().height) - 106.).max(364.);
         let this = cx.entity().downgrade();
         let cfg = self.config(cx);
         let page = match self.page {
@@ -158,7 +158,7 @@ impl Render for PreferencesView {
             .font_family(crate::fluent::ui_font())
             .flex()
             .flex_col()
-            .child(div().pb(s(12.)).child(view_switcher("prefs-pages", &f, &PAGES, self.page, move |ix, _, cx| {
+            .child(div().mx(px(-16.)).pb(s(16.)).child(dialog_tabs("prefs-pages", &f, "Preferences", &PAGES, self.page, move |ix, _, cx| {
                 this.update(cx, |this, cx| {
                     if this.page != ix {
                         this.page = ix;
@@ -642,9 +642,11 @@ impl AppView {
             view.page = page.unwrap_or(0);
             view
         });
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, _, cx| {
             dialog
-                .title("Preferences")
+                .bg(fluent(cx).chrome_solid)
+                // The title is drawn by `dialog_tabs`, on the same surface as the tabs
+                .pt(px(0.))
                 .w(px(740.))
                 .on_ok(|_, _, _| false)
                 .content({
