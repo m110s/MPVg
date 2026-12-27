@@ -50,3 +50,9 @@ strip = true
 
 [profile.dev]
 opt-level = 1
+# Small test builds: file and line in a backtrace, no debug info for the ~870 GPUI
+# dependencies (each binary was over 1 GB, target/ grew by tens of GB)
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
