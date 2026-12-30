@@ -22,8 +22,8 @@ use std::time::Duration;
 
 /// From this window width the navigation has labels and the search field; below it is only icons
 const WIDE: f32 = 820.;
-/// Windows Settings: cards do not get wider than this
-const CONTENT_WIDTH: f32 = 1000.;
+/// Cards do not get wider than this; in a wider window they stay in the middle, as in Windows Settings
+const CONTENT_WIDTH: f32 = 760.;
 /// Key context while Settings is open
 const CONTEXT: &str = "Settings";
 /// Menus with more items than this scroll (fonts)
@@ -937,6 +937,7 @@ impl Pager {
                         div()
                             .w_full()
                             .max_w(s(CONTENT_WIDTH + 72.))
+                            .mx_auto()
                             .px(side)
                             .pt(s(26.))
                             .pb(s(32.))

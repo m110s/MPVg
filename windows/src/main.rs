@@ -399,7 +399,7 @@ impl Render for AppView {
         match self.settings.clone() {
             Some(settings) => {
                 let f = fluent::fluent(cx).clone();
-                root.bg(f.layer_solid).text_color(f.text1).track_focus(&self.focus).child(settings_ui::window_page(
+                root.bg(f.chrome_solid).text_color(f.text1).track_focus(&self.focus).child(settings_ui::window_page(
                     settings.into(),
                     HEADER_HEIGHT,
                     cx,
