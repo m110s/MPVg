@@ -950,7 +950,9 @@ pub fn run() -> gtk::glib::ExitCode {
         let status_page = adw::StatusPage::new();
         status_page.set_title("Welcome to MPVg");
         status_page.set_description(Some("Press Open or drag your video file here."));
-        status_page.set_icon_name(Some("video-x-generic-symbolic"));
+        // Ikonica aplikacije iz GResource-a (kao na Windows-u), ne `video-x-generic` iz sistemske teme.
+        status_page.set_icon_name(Some("io.github.m110s.MPVg"));
+        status_page.add_css_class("icon-dropshadow");
         status_page.set_vexpand(true);
         status_page.set_valign(gtk::Align::Center);
 
