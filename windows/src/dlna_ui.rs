@@ -1,5 +1,5 @@
 //! DLNA popover (Linux: "DLNA Implementation" in CLAUDE.md): the default server from
-//! Preferences › DLNA, its folders in one popover (back button and breadcrumb), a
+//! Settings › Media servers, its folders in one popover (back button and breadcrumb), a
 //! recursive search two levels deep (1 s after typing stops). Network requests run
 //! on a background thread, so a slow server never blocks the window.
 
@@ -219,7 +219,7 @@ impl AppView {
         };
         let mut rows: Vec<AnyElement> = Vec::new();
         if server.is_none() {
-            rows.push(empty_label("No default server configured — choose one in Preferences › DLNA").into_any_element());
+            rows.push(empty_label("No default server configured — choose one in Settings › Media servers").into_any_element());
         } else if let Some(e) = &self.dlna.error {
             rows.push(empty_label(e.clone()).into_any_element());
         } else if self.dlna.loading {

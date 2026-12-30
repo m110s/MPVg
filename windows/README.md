@@ -60,8 +60,8 @@ log says so). Seek bar thumbnails come from a second, invisible mpv (as in the G
 
 - `mpvg.exe <video | URL>` plays it; a second start passes the file to the running window.
   A subtitle file passed while a video plays is added to it.
-- `MPVG_VIDEO=<file>` plays a file at start, `MPVG_PREFS=<0-4>` is the page Preferences
-  opens on, `MPVG_MPV_OPTS="key=val;key=val"` passes extra mpv options.
+- `MPVG_VIDEO=<file>` plays a file at start, `MPVG_PREFS=0…8` opens Settings on
+  that page, `MPVG_MPV_OPTS="key=val;key=val"` passes extra mpv options.
 - The log is `%APPDATA%\mpvg\mpvg-windows.log`.
 
 ## Status
@@ -74,5 +74,6 @@ log says so). Seek bar thumbnails come from a second, invisible mpv (as in the G
       mute, statistics, fullscreen
 - [x] Window follows the video size (`window_scale` % of the monitor), resume position
       (watch-later), "When video ends" (stop / repeat / next in folder)
-- [x] Preferences (General, Video, Subtitle, DLNA, Bookmarks), Keyboard Shortcuts, About
+- [x] Settings (Ctrl+,): a page of the window with navigation and search, the same options as
+      Preferences on Linux in more groups; keyboard shortcuts and About are pages in it
 - [x] Screen saver and sleep blocked while playing, single instance

@@ -1,6 +1,6 @@
 //! Open and Recent popovers (Linux: items 36 and 22 in CLAUDE.md).
 //!
-//! Open: Load (file dialog), then the bookmark folders from Preferences › Bookmarks;
+//! Open: Load (file dialog), then the bookmark folders from Settings › Bookmarks;
 //! a click on a folder shows its contents in the same popover (back button and
 //! breadcrumb), a click on a video plays it. The search filters the current level.
 //! Recent: the last 10 local files with search, a mark for files that are gone,
@@ -197,7 +197,7 @@ impl AppView {
                 .cloned()
                 .collect();
             if self.config.bookmark_folders.is_empty() {
-                rows.push(empty_label("No bookmark folders — add them in Preferences › Bookmarks").into_any_element());
+                rows.push(empty_label("No bookmark folders — add them in Settings › Bookmarks").into_any_element());
             } else if bookmarks.is_empty() {
                 rows.push(empty_label("No matches").into_any_element());
             }

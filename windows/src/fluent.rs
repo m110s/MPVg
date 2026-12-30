@@ -78,6 +78,22 @@ pub mod icon {
     pub const EQUALIZER: char = '\u{E9E9}';
     pub const REMOVE: char = '\u{E738}';
     pub const CLOSED_CAPTION: char = '\u{E7F0}';
+    pub const FLAG: char = '\u{E7C1}';
+    pub const HISTORY: char = '\u{E81C}';
+    pub const COLOR: char = '\u{E790}';
+    pub const SPEED_HIGH: char = '\u{EC4A}';
+    pub const SERVER: char = '\u{E977}';
+    pub const KEYBOARD: char = '\u{E765}';
+    pub const TRAY: char = '\u{E90E}';
+    pub const MOUSE: char = '\u{E962}';
+    pub const HIDE: char = '\u{ED1A}';
+    pub const TILES: char = '\u{ECA5}';
+    pub const MULTI_SELECT: char = '\u{E762}';
+    pub const SHUFFLE: char = '\u{E8B1}';
+    pub const SWITCH: char = '\u{E8AB}';
+    pub const LIGHTBULB: char = '\u{EA80}';
+    pub const CONTACT: char = '\u{E77B}';
+    pub const CODE: char = '\u{E943}';
 }
 
 /// Colors the component theme has no slot for.

@@ -107,6 +107,15 @@ impl Video {
         false
     }
 
+    /// Something else takes the whole window: mpv's own window must not be under it.
+    /// `element` brings it back.
+    pub fn cover(&self) {
+        #[cfg(windows)]
+        if let Some(native) = &self.window {
+            native.place(None);
+        }
+    }
+
     /// Drops the shown frame (no video: the area is drawn empty)
     pub fn clear(&mut self, window: &mut Window) {
         if let Some(old) = self.image.take() {

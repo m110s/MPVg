@@ -25,7 +25,9 @@ mod mpv;
 mod osd;
 mod playback;
 mod popover;
-mod preferences;
+mod settings;
+#[allow(dead_code)]
+mod settings_ui;
 mod shortcuts;
 mod single_instance;
 mod win32;
@@ -46,7 +48,7 @@ actions!(
     mpvg,
     [
         OpenFile,
-        Preferences,
+        Settings,
         ShowShortcuts,
         About,
         Quit,
@@ -72,6 +74,8 @@ pub const PLAYER_CONTEXT: &str = "Player";
 
 /// Window before the first video (Linux: 1280×720 when started without a file)
 const DEFAULT_WINDOW: (f32, f32) = (1280., 720.);
+/// Title bar of Settings
+const HEADER_HEIGHT: f32 = 47.;
 const MIN_WINDOW: (f32, f32) = (640., 360.);
 
 pub struct AppView {
@@ -138,6 +142,8 @@ pub struct AppView {
     /// so it reaches the root handler too — which must then ignore it
     pub header_press: bool,
     pub popover: Option<Pop>,
+    /// Settings over the whole window (settings.rs)
+    pub settings: Option<Entity<settings::SettingsView>>,
     /// Buttons that open popovers: their bounds from the last frame
     pub anchors: Rc<RefCell<HashMap<Pop, Bounds<Pixels>>>>,
     pub browse: browse::BrowseState,
@@ -215,6 +221,7 @@ impl AppView {
             drag_start: None,
             header_press: false,
             popover: None,
+            settings: None,
             anchors: Default::default(),
             browse,
             dlna,
@@ -246,6 +253,13 @@ impl AppView {
         if let Some(arg) = arg {
             this.open_argument(arg, window, cx);
         }
+        // MPVG_PREFS=<page> for development
+        if let Ok(page) = std::env::var("MPVG_PREFS") {
+            let app = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                let _ = app.update(cx, |app, cx| app.open_settings_page(&page, window, cx));
+            });
+        }
         // Later launches (single instance): window to the front, play their file
         if let Some(mut messages) = messages {
             cx.spawn_in(window, async move |this, cx| {
@@ -269,6 +283,7 @@ impl AppView {
 
     /// File from the command line / Explorer / a second launch: video, subtitle or URL
     pub fn open_argument(&mut self, arg: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_settings(window, cx);
         let path = std::path::Path::new(&arg);
         if mpvg_core::media::is_subtitle_file(path) && self.has_video {
             self.add_subtitle(arg, window, cx);
@@ -368,6 +383,38 @@ impl Render for AppView {
         if std::mem::take(&mut self.refocus) && !window.has_active_dialog(cx) {
             self.focus.focus(window, cx);
         }
+        let root = div()
+            .id("root")
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .font_family(fluent::ui_font())
+            .on_action(cx.listener(|this, _: &Settings, window, cx| this.open_settings(None, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.open_settings(Some(settings::Page::Shortcuts), window, cx)))
+            .on_action(cx.listener(|this, _: &About, window, cx| this.open_settings(Some(settings::Page::About), window, cx)))
+            .on_action(cx.listener(|this, _: &Quit, _, cx| {
+                this.on_window_closing();
+                cx.quit()
+            }));
+        match self.settings.clone() {
+            Some(settings) => {
+                let f = fluent::fluent(cx).clone();
+                root.bg(f.layer_solid).text_color(f.text1).track_focus(&self.focus).child(settings_ui::window_page(
+                    settings.into(),
+                    HEADER_HEIGHT,
+                    cx,
+                    Self::leave_settings,
+                    Self::close_settings,
+                ))
+            }
+            None => self.render_player(root, window, cx),
+        }
+    }
+}
+
+impl AppView {
+    /// The video with everything over it
+    fn render_player(&mut self, root: Stateful<Div>, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let draggable = self.config.video_area_draggable;
         // The video is in a window under this one: nothing may cover it
         let see_through = self.video.read(cx).video.see_through();
@@ -385,28 +432,9 @@ impl Render for AppView {
             .when(self.controls_visible, |d| {
                 d.child(self.render_header(window, cx)).child(self.render_controls(window, cx))
             });
-        div()
-            .id("root")
-            .size_full()
-            .relative()
-            .overflow_hidden()
-            .when(!see_through, |d| d.bg(rgb(0x000000)))
-            .font_family(fluent::ui_font())
+        root.when(!see_through, |d| d.bg(rgb(0x000000)))
             .text_color(rgb(0xffffff))
             .on_action(cx.listener(|this, _: &OpenFile, window, cx| this.pick_video(window, cx)))
-            .on_action(cx.listener(|this, _: &Preferences, window, cx| this.open_preferences(window, cx)))
-            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
-                this.close_popover(cx);
-                shortcuts::open(window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &About, window, cx| {
-                this.close_popover(cx);
-                about::open(window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &Quit, _, cx| {
-                this.on_window_closing();
-                cx.quit()
-            }))
             .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle_playback(cx)))
             .on_action(cx.listener(|this, _: &Stop, window, cx| this.stop(window, cx)))
             .on_action(cx.listener(|this, _: &SeekBack, _, cx| this.seek_relative(-5., cx)))
@@ -491,7 +519,7 @@ fn main() {
         cx.set_app_identity("io.github.m110s.MPVg", "MPVg");
         cx.bind_keys([
             KeyBinding::new("ctrl-o", OpenFile, None),
-            KeyBinding::new("ctrl-,", Preferences, None),
+            KeyBinding::new("ctrl-,", Settings, None),
             KeyBinding::new("ctrl-?", ShowShortcuts, None),
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("escape", Escape, None),
@@ -511,7 +539,8 @@ fn main() {
             KeyBinding::new("f11", ToggleFullscreen, None),
             KeyBinding::new("shift-i", ToggleStats, Some(PLAYER_CONTEXT)),
         ]);
-        // Linux: ForceDark — a video player is dark; Preferences and dialogs too
+        settings_ui::bind_keys(cx);
+        // Linux: ForceDark — a video player is dark; Settings and dialogs too
         fluent::apply(true, false, 14., cx);
 
         cx.on_window_closed(|cx, _| {

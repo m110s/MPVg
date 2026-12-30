@@ -615,6 +615,7 @@ impl AppView {
     fn auto_hide_check(&mut self, window: &mut Window) -> bool {
         let delay = Duration::from_secs_f64(self.config.ui_auto_hide_delay.clamp(0.5, 9.));
         let hold = !self.has_video
+            || self.settings.is_some()
             || self.popover.is_some()
             || self.over_header
             || self.over_controls

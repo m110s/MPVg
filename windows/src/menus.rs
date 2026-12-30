@@ -272,8 +272,9 @@ impl AppView {
     }
 }
 
-/// Hamburger menu: Shortcuts, Preferences, About
+/// Hamburger menu: Shortcuts, Settings, About
 pub fn render_menu(cx: &mut Context<AppView>) -> AnyElement {
+    use crate::settings::Page;
     let item = |id: &'static str, label: &'static str, action: fn(&mut AppView, &mut Window, &mut Context<AppView>)| {
         row(id)
             .min_w(px(180.))
@@ -286,9 +287,9 @@ pub fn render_menu(cx: &mut Context<AppView>) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .child(item("menu-shortcuts", "Keyboard Shortcuts", |_, w, cx| crate::shortcuts::open(w, cx)))
+        .child(item("menu-shortcuts", "Keyboard Shortcuts", |this, w, cx| this.open_settings(Some(Page::Shortcuts), w, cx)))
         .child(separator())
-        .child(item("menu-prefs", "Preferences", |this, w, cx| this.open_preferences(w, cx)))
-        .child(item("menu-about", "About MPVg", |_, w, cx| crate::about::open(w, cx)))
+        .child(item("menu-settings", "Settings", |this, w, cx| this.open_settings(None, w, cx)))
+        .child(item("menu-about", "About MPVg", |this, w, cx| this.open_settings(Some(Page::About), w, cx)))
         .into_any_element()
 }

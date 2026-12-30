@@ -427,7 +427,7 @@ impl Player {
         self.set_property_string("volume", &format!("{:.0}", volume.clamp(0.0, 100.0)));
     }
 
-    /// Hardware decoding from Preferences (the software renderer needs a copy-back variant)
+    /// Hardware decoding from Settings (the software renderer needs a copy-back variant)
     pub fn set_hwdec(&self, hwdec: &str) {
         let software = self.shared.software.load(std::sync::atomic::Ordering::Relaxed);
         if software && hwdec != "no" && !hwdec.ends_with("-copy") {

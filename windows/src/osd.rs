@@ -1,6 +1,6 @@
 //! What floats over the video: the header bar, the controls bar with the seek bar (and
 //! its hover preview), the volume OSD and the welcome page. Floating bars (rounded,
-//! `bar_opacity`) or edge-to-edge bars with a gradient (Preferences › Interface).
+//! `bar_opacity`) or edge-to-edge bars with a gradient (Settings › Controls).
 
 use crate::menus::{lucide, mpvg_icon, white};
 use crate::popover::{Pop, bubble_at};

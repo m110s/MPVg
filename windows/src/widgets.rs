@@ -1,11 +1,23 @@
-//! Fluent-style building blocks of the dialogs (Preferences, Shortcuts, About).
+//! Fluent-style building blocks.
 
-use crate::fluent::{Fluent, glyph, s};
-use gpui_kit::component::menu::PopupMenuItem;
+use crate::fluent::{Fluent, s};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
+
+/// Tooltip of an element with an id
+pub trait Tip: Sized {
+    fn tip(self, text: impl Into<SharedString>) -> Self;
+}
+
+impl<E: StatefulInteractiveElement> Tip for E {
+    fn tip(self, text: impl Into<SharedString>) -> Self {
+        let text: SharedString = text.into();
+        self.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx))
+    }
+}
 
 /// Every notification goes through here: thin accent border (red for errors) and
 /// rounded corners. The place stays GPUI Kit's own (top right), clear of the buttons below.
@@ -31,176 +43,79 @@ pub fn menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
     .accessibility_label(label)
 }
 
-/// Card (like Adwaita .card in the Linux version: 12 px corners, 1 px border).
-pub fn card(f: &Fluent) -> Div {
-    div()
-        .rounded(px(12.))
-        .border_1()
-        .border_color(f.stroke)
-        .bg(f.card)
+/// Text field with a thin accent border when focused (instead of the thick focus ring
+/// of GPUI Kit)
+pub fn text_input(
+    state: &Entity<gpui_kit::component::input::InputState>,
+    f: &Fluent,
+    window: &Window,
+    cx: &App,
+) -> gpui_kit::component::input::Input {
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    gpui_kit::component::input::Input::new(state)
+        .focus_bordered(false)
+        .when(focused, |i| i.border_color(f.accent))
 }
 
-/// WinUI: how long the selection pill stretches (ComboBoxItemScaleAnimationDuration)
-const PILL_DURATION: std::time::Duration = std::time::Duration::from_millis(167);
+// ── Menus with a shadow (Windows 11) ───────────────────────────────────────────
 
-/// Accent pill under the selected item (WinUI SelectorBarItemPill): 3 px high, stretches
-/// from 4 to 16 px when selected. `key` differs per selection, so the animation starts
-/// again when the selection changes.
-fn selection_pill(f: &Fluent, key: String) -> impl IntoElement {
-    div()
-        .absolute()
-        .bottom(px(2.))
-        .left_0()
-        .right_0()
-        .flex()
-        .justify_center()
-        .child(
-            div().h(px(3.)).rounded_full().bg(f.accent).with_animation(
-                ElementId::Name(key.into()),
-                Animation::new(PILL_DURATION).with_easing(ease_out_quint()),
-                |d, delta| d.w(s(4. + 12. * delta)),
-            ),
-        )
+/// Menu shadow like a Windows 11 flyout (CSS ~ `0 8px 16px`; blur sigma here = half the
+/// CSS value). GPUI Kit menus have only a thin 2–3 px shadow; this one goes under it and
+/// lifts the menu off the window.
+pub fn menu_shadow(f: &Fluent) -> Vec<BoxShadow> {
+    let (wide, near) = if f.dark { (0.5, 0.3) } else { (0.2, 0.1) };
+    vec![
+        BoxShadow::new(px(0.), px(8.), hsla(0., 0., 0., wide)).blur_radius(px(8.)),
+        BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., near)).blur_radius(px(2.)),
+    ]
 }
 
-/// Top of a dialog with pages (Preferences): the title and the tabs as folders on one
-/// surface that slowly darkens from the dialog's own color at the top to the line under
-/// the tabs, so the strip has no upper edge. The selected tab has the dialog's color, a
-/// border on top and the sides and no line below, so it opens into the page; accent pill
-/// under its label. For dialogs on `chrome_solid` with `.pt(px(0.))` and no `.title()`,
-/// edge to edge (the dialog adds only its ✕).
-pub fn dialog_tabs(
+/// Menu corner radius (GPUI Kit: `theme.radius`, at most 8 px) — the shadow has to follow the edge
+pub fn menu_radius(cx: &App) -> Pixels {
+    use gpui_kit::component::ActiveTheme as _;
+    cx.theme().radius.min(px(8.))
+}
+
+/// Drop-down menu (like `dropdown_menu_with_anchor`) with the [`menu_shadow`] shadow.
+/// Same behaviour: the menu is built when opened and closes after a click on an item.
+pub fn shadow_dropdown(
     id: impl Into<SharedString>,
+    anchor: Anchor,
+    trigger: gpui_kit::component::button::Button,
     f: &Fluent,
-    title: &str,
-    items: &[(char, &str)],
-    selected: usize,
-    on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> Div {
+    window: &mut Window,
+    cx: &mut App,
+    builder: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+) -> gpui_kit::component::popover::Popover {
     let id: SharedString = id.into();
-    let on_select = Rc::new(on_select);
-    let strip = f.chrome_solid.blend(black().opacity(if f.dark { 0.25 } else { 0.055 }));
-    // Dark theme: `stroke` is darker than the background and can't be seen
-    let line = if f.dark { white().opacity(0.12) } else { black().opacity(0.12) };
-    let hover = f.subtle_hover;
-    let tabs = div()
-        .relative()
-        .w_full()
-        .h(s(46.))
-        .pt(s(6.))
-        .px(s(12.))
-        .flex()
-        // The line under the strip; the selected tab is drawn over it
-        .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(line))
-        .children(items.iter().enumerate().map(|(ix, (ch, label))| {
-            let on_select = on_select.clone();
-            let is_sel = ix == selected;
-            div()
-                .id(SharedString::from(format!("{id}-{ix}")))
-                .relative()
-                .flex_1()
-                .h_full()
-                .px(s(12.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(s(8.))
-                .rounded_t(px(8.))
-                .cursor_pointer()
-                .map(|d| {
-                    if is_sel {
-                        d.bg(f.chrome_solid)
-                            .border_t_1()
-                            .border_l_1()
-                            .border_r_1()
-                            .border_color(line)
-                            .text_color(f.text1)
-                            .font_weight(FontWeight::SEMIBOLD)
-                    } else {
-                        d.text_color(f.text2).hover(move |st| st.bg(hover).text_color(f.text1))
+    let builder = Rc::new(builder);
+    let menu_state = window.use_keyed_state(SharedString::from(format!("{id}-menu")), cx, |_, _| None::<Entity<PopupMenu>>);
+    gpui_kit::component::popover::Popover::new(id)
+        .appearance(false)
+        .overlay_closable(false)
+        .trigger(trigger)
+        .anchor(anchor)
+        .rounded(menu_radius(cx))
+        .shadow(menu_shadow(f))
+        .content(move |_, window, cx| {
+            if let Some(menu) = menu_state.read(cx).clone() {
+                return menu;
+            }
+            let builder = builder.clone();
+            let menu = PopupMenu::build(window, cx, move |menu, window, cx| builder(menu, window, cx));
+            menu.focus_handle(cx).focus(window, cx);
+            // Weak: the menu lives in menu_state, a strong reference would make a cycle
+            let popover = cx.entity().downgrade();
+            let state = menu_state.downgrade();
+            window
+                .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
+                    if let Some(popover) = popover.upgrade() {
+                        popover.update(cx, |p, cx| p.dismiss(window, cx));
                     }
+                    let _ = state.update(cx, |s, _| *s = None);
                 })
-                .child(glyph(*ch))
-                .child(label.to_string())
-                .when(is_sel, |d| d.child(selection_pill(f, format!("{id}-pill-{ix}"))))
-                .on_click(move |_, window, cx| on_select(ix, window, cx))
-        }));
-    div()
-        .w_full()
-        .flex_none()
-        // The dialog's inner corners (radius 8, border 1)
-        .rounded_t(px(7.))
-        .bg(linear_gradient(180., linear_color_stop(f.chrome_solid, 0.1), linear_color_stop(strip, 1.)))
-        .child(dialog_title(title))
-        .child(tabs)
-}
-
-/// The title of a dialog without `.title()` (see `dialog_tabs`), same place and size as
-/// the component's own; edge to edge
-pub fn dialog_title(title: &str) -> Div {
-    div()
-        .px(px(16.))
-        .pt(px(16.))
-        .pb(px(8.))
-        .text_base()
-        .line_height(relative(1.25))
-        .font_weight(FontWeight::SEMIBOLD)
-        .truncate()
-        .child(title.to_string())
-}
-
-/// Preferences / dialog row height (Adwaita ActionRow)
-pub const ROW_HEIGHT: f32 = 55.;
-
-/// Group with a title (and an optional description / suffix), rows in a card
-pub fn group(
-    f: &Fluent,
-    title: &str,
-    description: Option<&str>,
-    suffix: Option<AnyElement>,
-    rows: Vec<AnyElement>,
-    in_card: bool,
-) -> Div {
-    let count = rows.len();
-    let header = div()
-        .flex()
-        .items_end()
-        .gap(s(12.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(s(2.))
-                .child(div().font_weight(FontWeight::BOLD).child(title.to_string()))
-                .when_some(description, |d, text| d.child(div().text_sm().text_color(f.text2).child(text.to_string()))),
-        )
-        .when_some(suffix, |d, s| d.child(s));
-    let body = if in_card {
-        card(f)
-            .overflow_hidden()
-            .children(rows.into_iter().enumerate().map(|(i, r)| {
-                div().when(i + 1 < count, |d| d.border_b_1().border_color(f.divider)).child(r)
-            }))
-            .into_any_element()
-    } else {
-        div().flex().flex_col().children(rows).into_any_element()
-    };
-    div().flex().flex_col().gap(s(12.)).child(header).child(body)
-}
-
-pub fn row() -> Div {
-    div().min_h(s(ROW_HEIGHT)).pl(s(12.)).pr(s(8.)).flex().items_center().gap(s(12.))
-}
-
-pub fn row_title(f: &Fluent, title: &str, subtitle: Option<&str>) -> Div {
-    div()
-        .flex_1()
-        .min_w_0()
-        .py(s(6.))
-        .flex()
-        .flex_col()
-        .child(div().child(title.to_string()))
-        .when_some(subtitle, |d, sub| d.child(div().text_xs().text_color(f.text2).child(sub.to_string())))
+                .detach();
+            menu_state.update(cx, |s, _| *s = Some(menu.clone()));
+            menu
+        })
 }
