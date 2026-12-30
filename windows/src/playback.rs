@@ -4,6 +4,7 @@
 
 use crate::mpv::{self, EndFileReason, MpvEvent, Thumb, Thumbnailer};
 use crate::{AppView, app_log, win32};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use mpvg_core::config::Config;
 use std::sync::Arc;
@@ -30,8 +31,19 @@ impl VideoView {
 
 impl Render for VideoView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().absolute().inset_0().bg(rgb(0x000000)).child(self.video.element())
+        let black = !self.video.see_through();
+        div().absolute().inset_0().when(black, |d| d.bg(rgb(0x000000))).child(self.video.element())
     }
+}
+
+/// Frames that came too late, see `check_smoothness`
+#[derive(Default)]
+pub struct Smoothness {
+    /// Start of the period: when, late frames so far, position in the video
+    since: Option<(Instant, i64, f64)>,
+    /// Bad periods in a row
+    bad: u32,
+    fast: bool,
 }
 
 /// Volume / mute OSD stays this long (Linux: 1 s)
@@ -115,6 +127,7 @@ impl AppView {
         self.size_check_pending = false;
         self.applied_size = None;
         self.eof_handled = false;
+        self.smoothness.since = None;
         self.position = 0.;
         self.duration = 0.;
         self.paused = false;
@@ -168,6 +181,11 @@ impl AppView {
         let events = p.drain_events();
         let o = p.observed();
         let mut changed = o.paused != self.paused || (o.duration - self.duration).abs() > 0.01;
+        if o.vo_configured != self.vo_configured {
+            self.vo_configured = o.vo_configured;
+            changed = true;
+            self.video.update(cx, |_, cx| cx.notify());
+        }
         if self.has_video {
             self.paused = o.paused;
             self.duration = o.duration;
@@ -343,6 +361,7 @@ impl AppView {
                 changed = true;
             }
             self.set_keep_awake(!o.paused);
+            self.check_smoothness(&p, o.time_pos, o.paused || o.eof_reached || knob_owned);
             if o.eof_reached {
                 if !self.eof_handled {
                     self.eof_handled = true;
@@ -364,6 +383,53 @@ impl AppView {
         }
         if changed {
             cx.notify();
+        }
+    }
+
+    /// A computer too weak for the chosen scaling: when at least one frame in ten comes too
+    /// late for a few seconds, mpv's `fast` profile takes over until the app is closed.
+    /// Without sound mpv drops nothing and plays slower instead, so the time counts too.
+    fn check_smoothness(&mut self, p: &mpv::Player, position: f64, idle: bool) {
+        const PERIOD: Duration = Duration::from_secs(2);
+        let network = self.source.as_ref().is_some_and(|(s, _)| is_url(s));
+        let s = &mut self.smoothness;
+        if idle {
+            s.since = None;
+            s.bad = 0;
+            return;
+        }
+        let Some((since, before, from)) = s.since else {
+            s.since = Some((Instant::now(), p.dropped_frames(), position));
+            return;
+        };
+        let elapsed = since.elapsed().as_secs_f64();
+        if elapsed < PERIOD.as_secs_f64() {
+            return;
+        }
+        let dropped = p.dropped_frames();
+        s.since = Some((Instant::now(), dropped, position));
+        let fps = p.get_property_f64("container-fps").unwrap_or(24.).clamp(10., 120.);
+        let late = (dropped - before).max(0) as f64 / (fps * elapsed);
+        // Not after a jump back, nor for a network video: that one can be waiting for data
+        let played = (position - from) / (elapsed * p.get_property_f64("speed").unwrap_or(1.).max(0.01));
+        let slow = if network || played < 0. { 0. } else { (1. - played).max(0.) };
+        if late < 0.1 && slow < 0.2 {
+            s.bad = 0;
+            return;
+        }
+        s.bad += 1;
+        app_log!(
+            "[play] {:.0}% of frames too late, {:.0}% slower than it should be ({} · {:?})",
+            late * 100.,
+            slow * 100.,
+            p.get_property_str("current-vo").unwrap_or_default(),
+            p.get_property_str("hwdec-current")
+        );
+        // The first period also has the start of the file
+        if s.bad >= 2 && !s.fast {
+            s.fast = true;
+            app_log!("[play] switching to mpv's fast profile");
+            p.use_fast_profile();
         }
     }
 

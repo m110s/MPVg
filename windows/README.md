@@ -44,11 +44,17 @@ Fluent Icons font).
 
 ### How the video works
 
-mpv renders with its render API on a thread of its own: Direct3D 11 (mpv ≥ 0.42), else
-OpenGL (a hidden WGL window), else mpv's software renderer; `MPVG_VIDEO_BACKEND=d3d11|opengl|sw`
-forces one. Each frame is read back and handed to GPUI as an image, so the header bar, the
-controls, the popovers and the seek bar preview draw over the video like on Linux. Seek bar
-thumbnails come from a second, invisible mpv (as in the GTK version).
+mpv draws the video by itself, with its own Direct3D 11 swap chain, into a child window that
+lies **under** the interface (`src/mpv/window.rs`). The decoded frame never leaves the GPU, so
+4K also plays on weak laptops. The GPUI window is transparent where the video is; the header
+bar, the controls, the popovers and the seek bar preview are drawn over it like on Linux. This
+needs one small change in GPUI's Direct3D renderer, see `vendor/README.md`.
+
+The older way is kept as a fallback: `MPVG_VIDEO_BACKEND=d3d11|opengl|sw` makes mpv render
+through its render API, and each frame is read back and handed to GPUI as an image.
+
+When too many frames come late, mpv's `fast` profile takes over until the app is closed (the
+log says so). Seek bar thumbnails come from a second, invisible mpv (as in the GTK version).
 
 ## Testing
 

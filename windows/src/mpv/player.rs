@@ -69,6 +69,8 @@ pub struct Observed {
     pub duration: f64,
     pub paused: bool,
     pub eof_reached: bool,
+    /// mpv has its video output open (its own window: something is drawn there)
+    pub vo_configured: bool,
 }
 
 const OBSERVE_TRACK_LIST: u64 = 1;
@@ -77,6 +79,7 @@ const OBSERVE_DURATION: u64 = 3;
 const OBSERVE_PAUSE: u64 = 4;
 const OBSERVE_EOF_REACHED: u64 = 5;
 const OBSERVE_CHAPTER_LIST: u64 = 6;
+const OBSERVE_VO_CONFIGURED: u64 = 7;
 
 #[derive(Default)]
 struct RenderState {
@@ -114,20 +117,19 @@ pub struct Player {
     observed: Cell<Observed>,
 }
 
-/// mpv options from the settings (the GTK version sets the same in `MpvWrapper::initialize`)
-pub fn options(c: &Config) -> Vec<(&'static str, String)> {
+/// mpv options from the settings (the GTK version sets the same in `MpvWrapper::initialize`).
+/// `wid`: window mpv draws into by itself; without it the frames come through the render API.
+pub fn options(c: &Config, wid: Option<i64>) -> Vec<(&'static str, String)> {
     let yes_no = |b: bool| if b { "yes" } else { "no" }.to_string();
     let watch_later = mpvg_core::media::watch_later_dir();
     let _ = std::fs::create_dir_all(&watch_later);
     let mut o = vec![
-        ("vo", "libmpv".into()),
         ("keep-open", "yes".into()),
         ("pause", "no".into()),
         ("hwdec", c.hwdec.clone()),
-        // The frame goes through a readback, not a swap chain with vsync: "display-*"
-        // modes would time frames to swaps that are not real. Audio clock instead.
+        // Render API: the frame goes through a readback, not a swap chain with vsync, so
+        // "display-*" modes would time frames to swaps that are not real
         ("video-sync", "audio".into()),
-        ("video-timing-offset", "0".into()),
         ("hr-seek", "yes".into()),
         ("load-stats-overlay", "yes".into()),
         ("watch-later-directory", watch_later.to_string_lossy().to_string()),
@@ -151,6 +153,15 @@ pub fn options(c: &Config) -> Vec<(&'static str, String)> {
         ("input-default-bindings", "no".into()),
         ("input-vo-keyboard", "no".into()),
     ];
+    match wid {
+        // Direct3D 11 first in both; the next one is tried when an output cannot start
+        Some(wid) => o.extend([
+            ("wid", wid.to_string()),
+            ("vo", "gpu-next,gpu,direct3d".into()),
+            ("taskbar-progress", "no".into()),
+        ]),
+        None => o.extend([("vo", "libmpv".into()), ("video-timing-offset", "0".into())]),
+    }
     if c.video_aspect != "-1" {
         o.push(("video-aspect-override", c.video_aspect.clone()));
     }
@@ -158,8 +169,9 @@ pub fn options(c: &Config) -> Vec<(&'static str, String)> {
 }
 
 impl Player {
-    /// Starts mpv and the video thread. `notify` is called from mpv / video threads.
-    pub fn new(config: &Config, notify: impl Fn(Wake) + Send + Sync + 'static) -> Result<Self, String> {
+    /// Starts mpv and, without a window for it (`wid`), the video thread. `notify` is called
+    /// from mpv / video threads.
+    pub fn new(config: &Config, wid: Option<i64>, notify: impl Fn(Wake) + Send + Sync + 'static) -> Result<Self, String> {
         let api = ffi::api()?;
         #[cfg(unix)]
         unsafe {
@@ -174,7 +186,7 @@ impl Player {
             let (k, v) = (CString::new(k).unwrap(), CString::new(v).unwrap_or_default());
             unsafe { (api.mpv_set_option_string)(mpv, k.as_ptr(), v.as_ptr()) }
         };
-        for (k, v) in options(config) {
+        for (k, v) in options(config, wid) {
             set(k, &v);
         }
         // Diagnostics: extra options, e.g. MPVG_MPV_OPTS="mute=yes;sub-margin-y=115"
@@ -208,10 +220,22 @@ impl Player {
                 (OBSERVE_DURATION, "duration", MPV_FORMAT_DOUBLE),
                 (OBSERVE_PAUSE, "pause", MPV_FORMAT_FLAG),
                 (OBSERVE_EOF_REACHED, "eof-reached", MPV_FORMAT_FLAG),
+                (OBSERVE_VO_CONFIGURED, "vo-configured", MPV_FORMAT_FLAG),
             ] {
                 let n = CString::new(name).unwrap();
                 (api.mpv_observe_property)(mpv, id, n.as_ptr(), format);
             }
+        }
+
+        if wid.is_some() {
+            app_log!("[mpv] Video output: own window");
+            return Ok(Self {
+                api,
+                mpv: Handle(mpv),
+                shared,
+                thread: None,
+                observed: Cell::new(Observed { paused: true, ..Default::default() }),
+            });
         }
 
         // The video thread reports whether the render context came up
@@ -373,7 +397,7 @@ impl Player {
     pub fn stop(&self) {
         self.delete_watch_later_config();
         let _ = self.command(&["stop"]);
-        self.set_observed(|o| *o = Observed { paused: true, ..Default::default() });
+        self.set_observed(|o| *o = Observed { paused: true, vo_configured: o.vo_configured, ..Default::default() });
         self.redraw();
     }
 
@@ -410,6 +434,18 @@ impl Player {
             self.set_property_string("hwdec", &format!("{hwdec}-copy"));
         } else {
             self.set_property_string("hwdec", hwdec);
+        }
+    }
+
+    /// Frames that came too late: not shown by the output, skipped by the decoder
+    pub fn dropped_frames(&self) -> i64 {
+        ["frame-drop-count", "decoder-frame-drop-count"].iter().filter_map(|p| self.get_property_i64(p)).sum()
+    }
+
+    /// mpv's own set of cheap scaling and HDR settings, until the app is closed
+    pub fn use_fast_profile(&self) {
+        if let Err(e) = self.command(&["apply-profile", "fast"]) {
+            app_log!("[mpv] {e}");
         }
     }
 
@@ -566,6 +602,7 @@ impl Player {
                             OBSERVE_DURATION => o.duration = double().unwrap_or(0.0),
                             OBSERVE_PAUSE => o.paused = flag().unwrap_or(true),
                             OBSERVE_EOF_REACHED => o.eof_reached = flag().unwrap_or(false),
+                            OBSERVE_VO_CONFIGURED => o.vo_configured = flag().unwrap_or(false),
                             _ => {}
                         });
                     }

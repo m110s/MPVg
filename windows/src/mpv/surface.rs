@@ -22,6 +22,9 @@ pub struct Video {
     pub frames: u64,
     /// Nothing is playing: frames that still arrive from the stopped file are not shown
     pub hidden: bool,
+    /// The window mpv draws into by itself (no `image` then)
+    #[cfg(windows)]
+    window: Option<Rc<super::window::VideoWindow>>,
 }
 
 fn to_image(frame: VideoFrame) -> Option<Arc<RenderImage>> {
@@ -52,7 +55,14 @@ impl Video {
                 let _ = tx.unbounded_send(wake);
             }
         };
-        match Player::new(config, notify) {
+        #[allow(unused_mut)]
+        let mut wid = None;
+        #[cfg(windows)]
+        if super::native_window() {
+            self.window = super::window::VideoWindow::new(window).map(Rc::new);
+            wid = self.window.as_ref().map(|w| w.id());
+        }
+        match Player::new(config, wid, notify) {
             Ok(p) => self.player = Some(Rc::new(p)),
             Err(e) => {
                 crate::app_log!("[mpv] {e}");
@@ -89,6 +99,14 @@ impl Video {
         .detach();
     }
 
+    /// mpv's own window shows the video: nothing may be painted over it
+    pub fn see_through(&self) -> bool {
+        #[cfg(windows)]
+        return self.window.is_some() && !self.hidden && self.player.as_ref().is_some_and(|p| p.observed().vo_configured);
+        #[cfg(not(windows))]
+        false
+    }
+
     /// Drops the shown frame (no video: the area is drawn empty)
     pub fn clear(&mut self, window: &mut Window) {
         if let Some(old) = self.image.take() {
@@ -101,8 +119,18 @@ impl Video {
     pub fn element(&self) -> impl IntoElement {
         let player = self.player.clone();
         let image = if self.hidden { None } else { self.image.clone() };
+        #[cfg(windows)]
+        let (native, hidden) = (self.window.clone(), self.hidden);
         canvas(
             move |bounds, window, _| {
+                #[cfg(windows)]
+                if let Some(native) = &native {
+                    let scale = window.scale_factor();
+                    let px = |v: Pixels| (f32::from(v) * scale).round() as i32;
+                    let (x, y, w, h) = (px(bounds.origin.x), px(bounds.origin.y), px(bounds.size.width), px(bounds.size.height));
+                    native.place((!hidden).then_some((x, y, w, h)));
+                    return;
+                }
                 if let Some(p) = &player {
                     let scale = window.scale_factor();
                     let w = (f32::from(bounds.size.width) * scale).round().max(0.) as u32;

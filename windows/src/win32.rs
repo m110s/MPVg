@@ -5,7 +5,7 @@
 use gpui_kit::*;
 
 #[cfg(windows)]
-fn hwnd(window: &Window) -> Option<winapi::shared::windef::HWND> {
+pub fn hwnd(window: &Window) -> Option<winapi::shared::windef::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get() as winapi::shared::windef::HWND),

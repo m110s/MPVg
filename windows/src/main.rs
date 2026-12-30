@@ -109,6 +109,8 @@ pub struct AppView {
     pub applied_size: Option<(i64, i64)>,
     pub eof_handled: bool,
     pub keep_awake: bool,
+    pub vo_configured: bool,
+    pub smoothness: playback::Smoothness,
 
     // ── Seek bar ──
     /// Knob being dragged: position shown instead of mpv's
@@ -195,6 +197,8 @@ impl AppView {
             applied_size: None,
             eof_handled: false,
             keep_awake: false,
+            vo_configured: false,
+            smoothness: Default::default(),
             seek_drag: None,
             seek_hover: None,
             seek_hold_until: None,
@@ -221,6 +225,16 @@ impl AppView {
         };
         this.thumbs.start(&this.config, window, cx);
         this.start_tick(window, cx);
+        if mpv::native_window() {
+            // The kit's root paints the theme background over the whole window; the black of
+            // this view does that instead, and only where no video shows through
+            window.defer(cx, |window, cx| {
+                gpui_kit::base::Root::update(window, cx, |root, _, cx| {
+                    root.style().background = Some(gpui_kit::transparent_black().into());
+                    cx.notify();
+                })
+            });
+        }
         // Window closes: playback position (watch-later)
         window.on_window_should_close(cx, move |_, cx| {
             let _ = this_weak.update(cx, |this, _| this.on_window_closing());
@@ -355,6 +369,8 @@ impl Render for AppView {
             self.focus.focus(window, cx);
         }
         let draggable = self.config.video_area_draggable;
+        // The video is in a window under this one: nothing may cover it
+        let see_through = self.video.read(cx).video.see_through();
         // The player (video and bars) has the key context with the playback keys; the
         // popovers sit outside it, so typing in their search fields is not caught
         let player = div()
@@ -374,7 +390,7 @@ impl Render for AppView {
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(rgb(0x000000))
+            .when(!see_through, |d| d.bg(rgb(0x000000)))
             .font_family(fluent::ui_font())
             .text_color(rgb(0xffffff))
             .on_action(cx.listener(|this, _: &OpenFile, window, cx| this.pick_video(window, cx)))
@@ -512,10 +528,17 @@ fn main() {
                 cx,
             ))),
             window_min_size: Some(size(px(MIN_WINDOW.0), px(MIN_WINDOW.1))),
-            window_background: WindowBackgroundAppearance::Opaque,
+            // Transparent only where the video shows through (mpv's own window)
+            window_background: if mpv::native_window() {
+                WindowBackgroundAppearance::Transparent
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
             ..gpui_kit::component::TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
+            // Alt+Tab and the taskbar
+            window.set_window_title("MPVg");
             let messages = messages.take();
             cx.new(|cx| AppView::new(messages, window, cx))
         })
